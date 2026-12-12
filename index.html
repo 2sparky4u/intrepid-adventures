@@ -211,13 +211,21 @@
   const LOGICAL_W = 1280;
   const LOGICAL_H = 720;
   const GROUND_Y = 580;
+  const STARTING_LIVES = 3;
+  const MAX_LIVES = 5;
+  const EARNED_RELICS_STORAGE_KEY = 'intrepid_adventures_earned_relics_v2';
+
+  // Roughly 1 Tier per full 3-stage expedition (~4,200 - 4,800 EXP per full run)
+  const TIER_EXP_THRESHOLDS = [0, 4200, 9500, 16000];
 
   const RELIC_CATALOG = [
     {
       id: 'arc',
       name: 'ARC BLADE',
+      shortName: 'ARC BLADE',
       tag: 'OFFENSE',
       accent: '#5ef6ff',
+      summary: 'Slashes fire cyan waves',
       lines: [
         'Sword slashes launch a',
         'piercing cyan energy',
@@ -227,8 +235,10 @@
     {
       id: 'mirror',
       name: 'MIRROR LANTERN',
+      shortName: 'MIRROR',
       tag: 'DEFENSE',
       accent: '#ffd166',
+      summary: 'Reflects orbs (2 DMG)',
       lines: [
         'Reflects absorbed orbs',
         'back as 2-DMG bolts;',
@@ -238,12 +248,27 @@
     {
       id: 'heart',
       name: 'HEART OF STONE',
+      shortName: 'STONE HEART',
       tag: 'VITALITY',
       accent: '#ff758f',
+      summary: '+6 Max HP & -40% KB',
       lines: [
         'Grants +6 Max HP (26),',
         'full heal on pickup,',
         'and -40% knockback.'
+      ]
+    },
+    {
+      id: 'double_jump',
+      name: 'DOUBLE JUMP',
+      shortName: 'DBL JUMP',
+      tag: 'AGILITY',
+      accent: '#9effd2',
+      summary: '1 mid-air jump / touch',
+      lines: [
+        'Unlocks 1 mid-air jump',
+        'per ground or ledge touch',
+        'to reach high routes.'
       ]
     }
   ];
@@ -320,7 +345,7 @@
       this.rightMouseDown = false;
 
       window.addEventListener('keydown', (e) => {
-        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
           e.preventDefault();
         }
         if (!this.keys.has(e.code)) this.justPressed.add(e.code);
@@ -428,7 +453,7 @@
             if (g && typeof g.beginExpedition === 'function') {
               if (g.audio && typeof g.audio.unlock === 'function') g.audio.unlock();
               g.paused = false;
-              g.beginExpedition(false, stageNum);
+              g.beginExpedition(false, stageNum, true);
               syncTitleStageBar();
             }
           };
@@ -445,7 +470,7 @@
             const g = window.__gameInstance;
             if (g && typeof g.restart === 'function') {
               if (g.audio && typeof g.audio.unlock === 'function') g.audio.unlock();
-              g.restart(false);
+              g.restart(false, true);
               syncTitleStageBar();
             }
           };
@@ -476,14 +501,6 @@
       window.addEventListener('pointerdown', (e) => {
         if (window.__gameInstance && window.__gameInstance.audio) {
           window.__gameInstance.audio.unlock();
-        }
-        const canvas = document.getElementById('game');
-        if (canvas && e.target === canvas && window.__gameInstance) {
-          const g = window.__gameInstance;
-          if (g.mode === 'TITLE' || g.mode === 'RELIC_DRAFT' || g.mode === 'VICTORY') {
-            this.setVirtualKey('Enter', true);
-            setTimeout(() => this.setVirtualKey('Enter', false), 80);
-          }
         }
       }, { passive: true });
     }
@@ -822,7 +839,30 @@
         this.playTone({ type: 'square', freq: n, duration: idx === 3 ? 0.36 : 0.11, gain: 0.11, delay: idx * 0.08 });
       });
     }
-    jump() { this.playTone({ type: 'square', freq: 210, endFreq: 520, duration: 0.14, gain: 0.1 }); }
+    tierUp() {
+      [440, 554.37, 659.25, 880, 1108.73, 1318.5].forEach((n, idx) => {
+        this.playTone({ type: 'square', freq: n, duration: idx === 5 ? 0.42 : 0.1, gain: 0.11, delay: idx * 0.065 });
+      });
+    }
+    pickupLife() {
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((n, idx) => {
+        this.playTone({ type: 'triangle', freq: n, duration: idx === 4 ? 0.32 : 0.09, gain: 0.13, delay: idx * 0.06 });
+      });
+    }
+    lifeLost() {
+      [330, 261.63, 196].forEach((n, idx) => {
+        this.playTone({ type: 'sawtooth', freq: n, duration: 0.18, gain: 0.13, delay: idx * 0.09 });
+      });
+    }
+    jump(isDouble = false) {
+      this.playTone({
+        type: 'square',
+        freq: isDouble ? 290 : 210,
+        endFreq: isDouble ? 680 : 520,
+        duration: 0.14,
+        gain: 0.1
+      });
+    }
     dropLedge() { this.playTone({ type: 'triangle', freq: 290, endFreq: 165, duration: 0.08, gain: 0.07 }); }
     swing(empowered = false) {
       this.playNoise({ duration: 0.08, gain: empowered ? 0.12 : 0.09, filterFreq: empowered ? 3200 : 2600 });
@@ -1386,9 +1426,11 @@
         game.addShake(6, 0.16);
         game.spawnParticles(this.x, this.y - 15, '#99764e', 18);
         game.spawnParticles(this.x, this.y - 18, '#7ea343', 12);
-        game.level.spawnDroppedPickup(this.x, this.y - 14, 'heal');
+        const dropType = Math.random() < 0.1 ? 'life' : 'heal';
+        game.level.spawnDroppedPickup(this.x, this.y - 14, dropType);
         game.enemiesDefeated++;
         game.score += 150;
+        game.awardExp(120, this.x, this.y - 28);
       } else {
         this.audio.enemyHit();
       }
@@ -1546,9 +1588,11 @@
         game.addShake(6, 0.16);
         game.spawnParticles(this.x, this.y, '#5ef6ff', 22);
         game.spawnParticles(this.x, this.y, '#cfa75e', 10);
-        game.level.spawnDroppedPickup(this.x, this.y, 'shard');
+        const dropType = Math.random() < 0.12 ? 'life' : 'shard';
+        game.level.spawnDroppedPickup(this.x, this.y, dropType);
         game.enemiesDefeated++;
         game.score += 200;
+        game.awardExp(150, this.x, this.y - 16);
       } else {
         this.audio.enemyHit();
       }
@@ -1776,7 +1820,7 @@
         type,
         collected: false,
         phase: Math.random() * Math.PI * 2,
-        life: dropped ? 16.0 : null
+        life: dropped ? (type === 'life' ? 24.0 : 16.0) : null
       };
     }
 
@@ -1864,15 +1908,33 @@
 
         const box = { x: p.x - 16, y: p.y - 16, w: 32, h: 32 };
         if (rectsOverlap(box, pb)) {
+          if (p.type === 'heal' && player.hp >= player.maxHp) {
+            continue;
+          }
+
           p.collected = true;
           game.score += 100;
-          if (p.type === 'heal') {
+          game.awardExp(50, p.x, p.y - 6);
+          if (p.type === 'life') {
+            if (game.lives < MAX_LIVES) {
+              game.lives++;
+              this.audio.pickupLife();
+              game.spawnParticles(p.x, p.y, '#9effd2', 24);
+              game.spawnParticles(p.x, p.y, '#ffd166', 14);
+              game.spawnFloatingText(p.x, p.y - 22, '+1 LIFE!', '#9effd2');
+            } else {
+              player.hp = player.maxHp;
+              this.audio.pickupHeal();
+              game.spawnParticles(p.x, p.y, '#ffd166', 16);
+              game.spawnFloatingText(p.x, p.y - 20, 'MAX LIVES (FULL HP)', '#ffd166');
+            }
+          } else if (p.type === 'heal') {
             const healed = Math.min(player.maxHp - player.hp, 4);
             player.hp = Math.min(player.maxHp, player.hp + 4);
             this.audio.pickupHeal();
             game.spawnParticles(p.x, p.y, '#ff595e', 16);
             game.spawnParticles(p.x, p.y, '#ffd166', 8);
-            game.spawnFloatingText(p.x, p.y - 18, healed > 0 ? `+${healed} HP` : 'MAX HP', '#ff758f');
+            game.spawnFloatingText(p.x, p.y - 18, `+${healed} HP`, '#ff758f');
           } else if (p.type === 'shard') {
             player.shieldOverloadTimer = 0;
             player.shieldCharge = Math.min(player.maxShield, player.shieldCharge + 40);
@@ -2127,7 +2189,29 @@
         const px = Math.round(p.x);
         const py = Math.round(p.y);
 
-        if (p.type === 'heal') {
+        if (p.type === 'life') {
+          const pulse = 28 + Math.sin(time * 10) * 4;
+          const glow = ctx.createRadialGradient(px, py, 3, px, py, pulse);
+          glow.addColorStop(0, 'rgba(158, 255, 210, 0.68)');
+          glow.addColorStop(0.55, 'rgba(255, 209, 102, 0.28)');
+          glow.addColorStop(1, 'rgba(158, 255, 210, 0)');
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(px, py, pulse, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#14241b';
+          ctx.fillRect(px - 9, py - 9, 18, 18);
+          ctx.fillStyle = '#25b874';
+          ctx.fillRect(px - 8, py - 8, 16, 16);
+          ctx.fillStyle = '#9effd2';
+          ctx.fillRect(px - 6, py - 6, 12, 12);
+          ctx.fillStyle = '#ffd166';
+          ctx.fillRect(px - 2, py - 6, 4, 12);
+          ctx.fillRect(px - 6, py - 2, 12, 4);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(px - 2, py - 2, 4, 4);
+        } else if (p.type === 'heal') {
           const glow = ctx.createRadialGradient(px, py, 2, px, py, 24);
           glow.addColorStop(0, 'rgba(255, 89, 94, 0.5)');
           glow.addColorStop(1, 'rgba(255, 89, 94, 0)');
@@ -2262,19 +2346,31 @@
   }
 
   // ============================================================================
-  // 8. PLAYER: GROTTO SPELUNKER (BLUE SWORD, LANTERN SHIELD & PERMANENT RELICS)
+  // 8. PLAYER: GROTTO SPELUNKER (MULTI-RELIC ACTIVE LOADOUT)
   // ============================================================================
   class Player {
     constructor(assets, audio) {
       this.audio = audio;
       this.animator = new SpriteAnimator(assets.get('playerSheet'), 4, 6, [4, 6, 4, 4]);
-      this.relics = new Set();
+      this.activeRelics = new Set();
       this.reset(false);
+    }
+
+    hasRelic(id) {
+      return this.activeRelics.has(id);
+    }
+
+    getActiveRelicList() {
+      return RELIC_CATALOG.filter((r) => this.activeRelics.has(r.id));
+    }
+
+    getMaxAirJumps() {
+      return this.hasRelic('double_jump') ? 1 : 0;
     }
 
     reset(keepRelics = false) {
       if (!keepRelics) {
-        this.relics.clear();
+        this.activeRelics.clear();
       }
 
       this.x = 180;
@@ -2287,12 +2383,12 @@
       this.onGround = true;
       this.standingPlatform = null;
 
-      this.maxHp = 20 + (this.relics.has('heart') ? 6 : 0);
+      this.maxHp = this.hasRelic('heart') ? 26 : 20;
       this.hp = this.maxHp;
       this.displayHp = this.maxHp;
       this.invulnTimer = 0;
       this.coyoteTimer = 0;
-      this.jumpBufferTimer = 0;
+      this.airJumpsLeft = this.getMaxAirJumps();
       this.dropThroughTimer = 0;
 
       this.attacking = false;
@@ -2321,22 +2417,56 @@
       this.facing = 1;
       this.onGround = true;
       this.standingPlatform = null;
+      this.airJumpsLeft = this.getMaxAirJumps();
       this.invulnTimer = 0;
       this.attacking = false;
       this.shieldActive = false;
       this.animator.setState(0, { fps: 6, loop: true, reset: true });
     }
 
-    grantRelic(id) {
-      this.relics.add(id);
-      if (id === 'heart') {
-        this.maxHp = 26;
+    respawnOnExtraLife(level) {
+      this.x = level.arenaLocked ? level.arenaStartX + 90 : Math.max(140, this.x - 160);
+      this.y = GROUND_Y;
+      this.vx = 0;
+      this.vy = 0;
+      this.facing = 1;
+      this.onGround = true;
+      this.standingPlatform = null;
+      this.hp = this.maxHp;
+      this.displayHp = this.maxHp;
+      this.invulnTimer = 1.6;
+      this.airJumpsLeft = this.getMaxAirJumps();
+      this.attacking = false;
+      this.shieldActive = false;
+      this.shieldOverloadTimer = 0;
+      this.shieldCharge = Math.max(this.shieldCharge, 50);
+      this.animator.setState(0, { fps: 6, loop: true, reset: true });
+    }
+
+    setRelics(ids = []) {
+      const hadHeart = this.hasRelic('heart');
+      this.activeRelics = new Set((ids || []).filter(Boolean));
+      const hasHeart = this.hasRelic('heart');
+
+      this.maxHp = hasHeart ? 26 : 20;
+      if (hasHeart && !hadHeart) {
         this.hp = 26;
         this.displayHp = 26;
-      } else if (id === 'mirror') {
+      } else {
+        this.hp = Math.min(this.hp, this.maxHp);
+        this.displayHp = Math.min(this.displayHp, this.maxHp);
+      }
+
+      this.airJumpsLeft = this.getMaxAirJumps();
+
+      if (this.hasRelic('mirror')) {
         this.shieldOverloadTimer = 0;
         this.shieldCharge = this.maxShield;
       }
+    }
+
+    grantRelic(id) {
+      this.setRelics(id ? [id] : []);
     }
 
     getBounds() {
@@ -2369,7 +2499,7 @@
       if (this.invulnTimer > 0 || this.hp <= 0) return;
 
       if (this.shieldActive && source !== 'hazard') {
-        const drainCost = this.relics.has('mirror') ? 10 : 20;
+        const drainCost = this.hasRelic('mirror') ? 10 : 20;
         this.shieldCharge = Math.max(0, this.shieldCharge - drainCost);
         this.shieldFlashTimer = 0.24;
         this.shieldRegenDelay = 0.75;
@@ -2400,17 +2530,17 @@
           this.shieldOverloadTimer = 1.4;
           this.audio.shieldBreak();
           game.spawnParticles(this.x, this.y - 34, '#ffd166', 22);
-        } else if (source !== 'projectile' || !this.relics.has('mirror')) {
+        } else if (source !== 'projectile' || !this.hasRelic('mirror')) {
           this.audio.shieldAbsorb();
         }
         return;
       }
 
-      const kbScale = this.relics.has('heart') ? 0.6 : 1.0;
+      const kbScale = this.hasRelic('heart') ? 0.6 : 1.0;
       this.hp = Math.max(0, this.hp - amount);
       this.invulnTimer = 0.95;
       this.vx = knockDir * 280 * kbScale;
-      this.vy = -300 * (this.relics.has('heart') ? 0.78 : 1.0);
+      this.vy = -300 * (this.hasRelic('heart') ? 0.78 : 1.0);
       this.onGround = false;
       this.standingPlatform = null;
       this.audio.playerHurt();
@@ -2440,8 +2570,8 @@
       }
 
       const wantShield = (input.isDown('KeyK', 'ShiftLeft', 'ShiftRight') || input.rightMouseDown) && !this.attacking;
-      const drainRate = this.relics.has('mirror') ? 10 : 20;
-      const regenRate = this.relics.has('mirror') ? 19.5 : 13;
+      const drainRate = this.hasRelic('mirror') ? 10 : 20;
+      const regenRate = this.hasRelic('mirror') ? 19.5 : 13;
 
       if (wantShield && this.shieldOverloadTimer <= 0 && this.shieldCharge > 4) {
         if (!this.shieldActive) {
@@ -2478,40 +2608,44 @@
       }
 
       const jumpPressed = input.wasPressed('KeyW', 'ArrowUp', 'Space');
+      const sPressedAlone = input.wasPressed('KeyS');
       const holdingDown = input.isDown('KeyS', 'ArrowDown');
 
-      if (
-        jumpPressed &&
-        holdingDown &&
-        this.onGround &&
-        this.standingPlatform &&
-        !this.standingPlatform.isGround
-      ) {
+      const canDropLedge = this.onGround && this.standingPlatform && !this.standingPlatform.isGround;
+      if (canDropLedge && (sPressedAlone || (jumpPressed && holdingDown))) {
         this.dropThroughTimer = 0.22;
         this.onGround = false;
         this.standingPlatform = null;
         this.coyoteTimer = 0;
-        this.jumpBufferTimer = 0;
         this.y += 4;
         this.vy = 90;
         this.audio.dropLedge();
       } else {
-        this.coyoteTimer = this.onGround ? 0.1 : this.coyoteTimer - dt;
-        this.jumpBufferTimer = jumpPressed ? 0.1 : this.jumpBufferTimer - dt;
-
-        if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
-          this.vy = -610;
-          this.onGround = false;
-          this.standingPlatform = null;
-          this.coyoteTimer = 0;
-          this.jumpBufferTimer = 0;
-          this.audio.jump();
-          game.spawnParticles(this.x, this.y, '#c7b299', 6);
+        if (this.onGround) {
+          this.coyoteTimer = 0.1;
+          this.airJumpsLeft = this.getMaxAirJumps();
+        } else {
+          this.coyoteTimer -= dt;
         }
-      }
 
-      if (!input.isDown('KeyW', 'ArrowUp', 'Space') && this.vy < -220) {
-        this.vy += 1800 * dt;
+        if (jumpPressed) {
+          if (this.coyoteTimer > 0) {
+            this.vy = -610;
+            this.onGround = false;
+            this.standingPlatform = null;
+            this.coyoteTimer = 0;
+            this.airJumpsLeft = this.getMaxAirJumps();
+            this.audio.jump(false);
+            game.spawnParticles(this.x, this.y, '#c7b299', 6);
+          } else if (this.airJumpsLeft > 0) {
+            this.airJumpsLeft -= 1;
+            this.vy = -590;
+            this.onGround = false;
+            this.standingPlatform = null;
+            this.audio.jump(true);
+            game.spawnParticles(this.x, this.y, '#9effd2', 10);
+          }
+        }
       }
 
       const wantAttack = input.wasPressed('KeyJ', 'KeyZ') || input.consumeMouseAttack();
@@ -2523,7 +2657,7 @@
         this.attackHitIds.clear();
         this.audio.swing(this.bladeSurgeTimer > 0);
 
-        if (this.relics.has('arc')) {
+        if (this.hasRelic('arc')) {
           game.spawnSlashWave(this.x + this.facing * 24, this.y - 34, this.facing, this.bladeSurgeTimer > 0);
           this.audio.arcWave();
         }
@@ -2556,6 +2690,7 @@
             this.vy = 0;
             this.onGround = true;
             this.standingPlatform = p;
+            this.airJumpsLeft = this.getMaxAirJumps();
             break;
           }
         }
@@ -2573,7 +2708,6 @@
           if (!c.dead && !this.attackHitIds.has(`crawler_${idx}`) && rectsOverlap(atkBox, c.getBounds())) {
             this.attackHitIds.add(`crawler_${idx}`);
             c.takeDamage(dmg, this.facing, game);
-            this.addShieldCharge(25);
           }
         });
 
@@ -2581,7 +2715,6 @@
           if (!w.dead && !this.attackHitIds.has(`wisp_${idx}`) && rectsOverlap(atkBox, w.getBounds())) {
             this.attackHitIds.add(`wisp_${idx}`);
             w.takeDamage(dmg, this.facing, game);
-            this.addShieldCharge(25);
           }
         });
 
@@ -2590,8 +2723,8 @@
           if (!orb.reflected && rectsOverlap(atkBox, orb)) {
             game.spawnParticles(orb.x + orb.w * 0.5, orb.y + orb.h * 0.5, '#6cf7ff', 10);
             this.audio.enemyHit();
-            this.addShieldCharge(15);
             game.score += 50;
+            game.awardExp(35, orb.x, orb.y);
             game.wispOrbs.splice(i, 1);
           }
         }
@@ -2606,7 +2739,7 @@
 
     drawBlueSword(ctx, handX, handY, angleRad, isSwinging) {
       const surged = this.bladeSurgeTimer > 0;
-      const hasArc = this.relics.has('arc');
+      const hasArc = this.hasRelic('arc');
       ctx.save();
       ctx.translate(Math.round(handX), Math.round(handY));
       ctx.rotate(angleRad);
@@ -2656,7 +2789,7 @@
 
     drawLanternShield(ctx, cx, cy, time) {
       const flash = this.shieldFlashTimer > 0;
-      const isMirror = this.relics.has('mirror');
+      const isMirror = this.hasRelic('mirror');
       const radius = flash ? 50 : 46 + Math.sin(time * 10) * 1.5;
 
       ctx.save();
@@ -2857,6 +2990,7 @@
         game.addShake(14, 0.45);
         game.spawnParticles(this.x, this.y - 55, '#8a8277', 28);
         game.score += 1500;
+        game.awardExp(1200, this.x, this.y - 110);
         return;
       }
 
@@ -3051,7 +3185,6 @@
         if (dmg > 1) {
           game.spawnFloatingText(this.x, this.y - 110, `-${dmg}`, '#ffd166');
         }
-        player.addShieldCharge(25);
       }
 
       if (!this.defeated && rectsOverlap(this.getBounds(), player.getBounds())) {
@@ -3152,7 +3285,7 @@
   }
 
   // ============================================================================
-  // 10. MAIN GAME CONTROLLER (3-STAGE PROGRESSION + RELIC DRAFT + SUMMARY)
+  // 10. MAIN GAME CONTROLLER (NEW GAME = 0/4 WIPE, CONTINUE GAME = KEEPS POOL)
   // ============================================================================
   class Game {
     constructor(canvas, assets) {
@@ -3163,6 +3296,29 @@
       this.input = new InputHandler();
       this.audio = new AudioFX();
       this.chestSprites = createChestSprites();
+
+      // Run EXP/Tier resets on every run; Earned Relics Pool persists when continuing/keeping relics
+      this.playerExp = 0;
+      this.playerTier = 1;
+      this.lives = STARTING_LIVES;
+      this.earnedRelicIds = this.loadEarnedRelicIds();
+
+      // Step 1 (RELIC_EARN): pick 1 unowned relic to add to owned pool
+      this.earnCandidateId = null;
+      this.earnChips = [];
+      this.earnCursorIdx = 0;
+      this.earnConfirmBtn = { x: (LOGICAL_W - 350) * 0.5, y: 474, w: 350, h: 48 };
+      this.hoverEarnConfirm = false;
+
+      // Step 2 (RELIC_DRAFT) & Starting Picker (STARTING_RELIC_PICKER): equip up to tier slot limit
+      this.selectedChipIds = new Set();
+      this.pickerChips = [];
+      this.pickerCursorIdx = 0;
+      this.earnedScroll = 0;
+      this.pickerConfirmBtn = { x: (LOGICAL_W - 360) * 0.5, y: 474, w: 360, h: 46 };
+      this.pickerClearBtn = { x: LOGICAL_W * 0.5 + 196, y: 478, w: 174, h: 38 };
+      this.hoverPickerConfirm = false;
+      this.hoverPickerClear = false;
 
       this.stageNum = 1;
       this.level = new Level(assets, this.audio, this.chestSprites);
@@ -3177,6 +3333,7 @@
       this.score = 0;
       this.finalSummary = null;
       this.stageBannerTimer = 0;
+      this.prevBossDefeated = false;
 
       this.hitstopTimer = 0;
       this.shakeTimer = 0;
@@ -3188,16 +3345,6 @@
       this.mode = 'TITLE';
       this.paused = false;
 
-      // Relic Draft UI state
-      this.draftSelectedIdx = 0;
-      this.draftCards = RELIC_CATALOG.map((relic, idx) => ({
-        relic,
-        x: 205 + idx * 305,
-        y: 206,
-        w: 260,
-        h: 318
-      }));
-
       this.ambientMotes = Array.from({ length: 24 }, (_, idx) => ({
         x: (idx * 137) % LOGICAL_W,
         y: 90 + ((idx * 89) % (GROUND_Y - 120)),
@@ -3207,11 +3354,12 @@
         gold: idx % 2 === 0
       }));
 
-      // UI hitboxes in logical 1280x720 coordinates
+      // UI hitboxes in logical 1280x720 coordinates (updated dynamically on Title)
       this.cmdBtn = { x: LOGICAL_W - 136, y: 18, w: 116, h: 36 };
-      this.startBtn = { x: (LOGICAL_W - 310) * 0.5, y: 374, w: 310, h: 48 };
-      this.stage2Btn = { x: LOGICAL_W * 0.5 - 265, y: 434, w: 255, h: 38 };
-      this.stage3Btn = { x: LOGICAL_W * 0.5 + 10, y: 434, w: 255, h: 38 };
+      this.startBtn = { x: (LOGICAL_W - 310) * 0.5, y: 362, w: 310, h: 44 };
+      this.continueBtn = { x: (LOGICAL_W - 310) * 0.5, y: 414, w: 310, h: 42 };
+      this.stage2Btn = { x: LOGICAL_W * 0.5 - 265, y: 472, w: 255, h: 36 };
+      this.stage3Btn = { x: LOGICAL_W * 0.5 + 10, y: 472, w: 255, h: 36 };
       this.modalBox = { x: (LOGICAL_W - 580) * 0.5, y: (LOGICAL_H - 436) * 0.5, w: 580, h: 436 };
       this.resumeBtn = {
         x: (LOGICAL_W - 230) * 0.5,
@@ -3221,20 +3369,382 @@
       };
 
       // Victory Summary buttons
-      this.nextRunBtn = { x: LOGICAL_W * 0.5 - 275, y: 454, w: 290, h: 46 };
-      this.freshRunBtn = { x: LOGICAL_W * 0.5 + 35, y: 454, w: 240, h: 46 };
+      this.nextRunBtn = { x: LOGICAL_W * 0.5 - 275, y: 468, w: 290, h: 46 };
+      this.freshRunBtn = { x: LOGICAL_W * 0.5 + 35, y: 468, w: 240, h: 46 };
+
+      // Minimalist Game Over buttons
+      this.gameOverKeepBtn = { x: LOGICAL_W * 0.5 - 216, y: LOGICAL_H * 0.5 + 14, w: 204, h: 38 };
+      this.gameOverFreshBtn = { x: LOGICAL_W * 0.5 + 12, y: LOGICAL_H * 0.5 + 14, w: 204, h: 38 };
 
       this.hoverCmd = false;
       this.hoverStart = false;
+      this.hoverContinue = false;
       this.hoverStage2 = false;
       this.hoverStage3 = false;
       this.hoverResume = false;
       this.hoverNextRun = false;
       this.hoverFreshRun = false;
+      this.hoverGameOverKeep = false;
+      this.hoverGameOverFresh = false;
 
+      this.syncTitleLayout();
       this.bindPointerEvents();
       this.handleResize();
       window.addEventListener('resize', () => this.handleResize());
+    }
+
+    syncTitleLayout() {
+      const hasEarned = this.earnedRelicIds.length > 0;
+      this.startBtn = { x: (LOGICAL_W - 310) * 0.5, y: 362, w: 310, h: 44 };
+      this.continueBtn = { x: (LOGICAL_W - 310) * 0.5, y: 414, w: 310, h: 42 };
+      const stagesY = hasEarned ? 468 : 420;
+      this.stage2Btn = { x: LOGICAL_W * 0.5 - 265, y: stagesY, w: 255, h: 36 };
+      this.stage3Btn = { x: LOGICAL_W * 0.5 + 10, y: stagesY, w: 255, h: 36 };
+    }
+
+    computeTierForExp(exp) {
+      let tier = 1;
+      for (let i = 1; i < TIER_EXP_THRESHOLDS.length; i++) {
+        if (exp >= TIER_EXP_THRESHOLDS[i]) tier = i + 1;
+      }
+      return tier;
+    }
+
+    getTierSlotLimit() {
+      return Math.min(RELIC_CATALOG.length, Math.max(1, this.playerTier));
+    }
+
+    getTierProgress() {
+      const idx = Math.min(this.playerTier - 1, TIER_EXP_THRESHOLDS.length - 1);
+      const currFloor = TIER_EXP_THRESHOLDS[idx] || 0;
+      const nextTarget = TIER_EXP_THRESHOLDS[idx + 1] || null;
+      if (!nextTarget) {
+        return { ratio: 1, current: this.playerExp, next: null, remaining: 0 };
+      }
+      const span = Math.max(1, nextTarget - currFloor);
+      const ratio = Math.max(0, Math.min(1, (this.playerExp - currFloor) / span));
+      return {
+        ratio,
+        current: this.playerExp,
+        next: nextTarget,
+        remaining: Math.max(0, nextTarget - this.playerExp)
+      };
+    }
+
+    resetRunExp() {
+      this.playerExp = 0;
+      this.playerTier = 1;
+    }
+
+    awardExp(amount, worldX = null, worldY = null) {
+      if (!amount || amount <= 0) return;
+      const prevTier = this.playerTier;
+      this.playerExp += Math.round(amount);
+      this.playerTier = this.computeTierForExp(this.playerExp);
+
+      if (this.playerTier > prevTier) {
+        this.audio.tierUp();
+        this.addShake(7, 0.25);
+        this.spawnParticles(this.player.x, this.player.y - 44, '#ffd166', 28);
+        this.spawnParticles(this.player.x, this.player.y - 44, '#9effd2', 18);
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 84,
+          `TIER ${this.playerTier} UNLOCKED! (${this.getTierSlotLimit()} SLOTS)`,
+          '#ffd166'
+        );
+      } else if (worldX !== null && worldY !== null && amount >= 100) {
+        this.spawnFloatingText(worldX, worldY, `+${amount} EXP`, '#b8f2e6');
+      }
+    }
+
+    loadEarnedRelicIds() {
+      const validIds = new Set(RELIC_CATALOG.map((r) => r.id));
+      try {
+        const raw = window.localStorage.getItem(EARNED_RELICS_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return [...new Set(parsed.filter((id) => validIds.has(id)))];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    saveEarnedRelicIds() {
+      try {
+        if (this.earnedRelicIds.length > 0) {
+          window.localStorage.setItem(EARNED_RELICS_STORAGE_KEY, JSON.stringify(this.earnedRelicIds));
+        } else {
+          window.localStorage.removeItem(EARNED_RELICS_STORAGE_KEY);
+        }
+      } catch (_) {}
+      this.syncTitleLayout();
+    }
+
+    recordEarnedRelic(id) {
+      if (!id) return;
+      if (!this.earnedRelicIds.includes(id)) {
+        this.earnedRelicIds.push(id);
+        this.saveEarnedRelicIds();
+      }
+    }
+
+    clearEarnedPool() {
+      this.earnedRelicIds = [];
+      this.selectedChipIds.clear();
+      this.earnCandidateId = null;
+      this.saveEarnedRelicIds();
+    }
+
+    // ------------------------------------------------------------------------
+    // STEP 1: EARN 1 UNOWNED RELIC INTO OWNED POOL
+    // ------------------------------------------------------------------------
+    getUnownedRelics() {
+      return RELIC_CATALOG.filter((r) => !this.earnedRelicIds.includes(r.id));
+    }
+
+    buildEarnChips() {
+      const unowned = this.getUnownedRelics();
+      const validIds = new Set(unowned.map((r) => r.id));
+      if (!this.earnCandidateId || !validIds.has(this.earnCandidateId)) {
+        this.earnCandidateId = unowned.length > 0 ? unowned[0].id : null;
+      }
+
+      this.earnChips = [];
+      const chipW = 244;
+      const chipH = 144;
+      const gap = 22;
+      const totalW = unowned.length * chipW + Math.max(0, unowned.length - 1) * gap;
+      const startX = Math.round((LOGICAL_W - totalW) * 0.5);
+      const rowY = 268;
+
+      unowned.forEach((relic, i) => {
+        this.earnChips.push({
+          relic,
+          x: startX + i * (chipW + gap),
+          y: rowY,
+          w: chipW,
+          h: chipH
+        });
+      });
+
+      if (this.earnChips.length === 0) {
+        this.earnCursorIdx = 0;
+      } else {
+        this.earnCursorIdx = Math.max(0, Math.min(this.earnChips.length - 1, this.earnCursorIdx));
+      }
+
+      this.earnConfirmBtn = { x: (LOGICAL_W - 350) * 0.5, y: 474, w: 350, h: 48 };
+    }
+
+    selectEarnCandidate(relicId) {
+      if (!relicId) return;
+      this.earnCandidateId = relicId;
+      const idx = this.earnChips.findIndex((c) => c.relic.id === relicId);
+      if (idx >= 0) this.earnCursorIdx = idx;
+      this.audio.uiClick();
+    }
+
+    confirmEarnRelic() {
+      this.buildEarnChips();
+      if (this.earnCandidateId) {
+        this.recordEarnedRelic(this.earnCandidateId);
+        this.audio.relicSelect();
+      } else {
+        this.audio.uiClick();
+      }
+      this.openEquipDraftFromOwnedPool();
+    }
+
+    // ------------------------------------------------------------------------
+    // STEP 2: EQUIP LOADOUT FROM OWNED POOL (UP TO TIER SLOT LIMIT)
+    // ------------------------------------------------------------------------
+    buildPickerChips() {
+      const slotLimit = this.getTierSlotLimit();
+      const ownedSet = new Set(this.earnedRelicIds);
+      const kept = [...this.selectedChipIds].filter((id) => ownedSet.has(id)).slice(0, slotLimit);
+      this.selectedChipIds = new Set(kept);
+
+      this.pickerChips = [];
+      const earnedList = RELIC_CATALOG.filter((r) => ownedSet.has(r.id));
+      const visiblePerRow = 4;
+      const maxScroll = Math.max(0, earnedList.length - visiblePerRow);
+      this.earnedScroll = Math.max(0, Math.min(maxScroll, this.earnedScroll));
+
+      const shown = earnedList.slice(this.earnedScroll, this.earnedScroll + visiblePerRow);
+      const chipW = 244;
+      const chipH = 144;
+      const gap = 22;
+      const totalW = shown.length * chipW + Math.max(0, shown.length - 1) * gap;
+      const startX = Math.round((LOGICAL_W - totalW) * 0.5);
+      const rowY = 268;
+
+      shown.forEach((relic, i) => {
+        this.pickerChips.push({
+          relic,
+          zone: 'EARNED',
+          x: startX + i * (chipW + gap),
+          y: rowY,
+          w: chipW,
+          h: chipH
+        });
+      });
+
+      this.pickerConfirmBtn = { x: (LOGICAL_W - 360) * 0.5, y: 474, w: 360, h: 46 };
+      this.pickerClearBtn = { x: LOGICAL_W * 0.5 + 196, y: 478, w: 174, h: 38 };
+
+      if (this.pickerChips.length === 0) {
+        this.pickerCursorIdx = 0;
+      } else {
+        this.pickerCursorIdx = Math.max(0, Math.min(this.pickerChips.length - 1, this.pickerCursorIdx));
+      }
+    }
+
+    toggleChipSelection(relicId) {
+      if (!relicId) return;
+      const slotLimit = this.getTierSlotLimit();
+      if (this.selectedChipIds.has(relicId)) {
+        this.selectedChipIds.delete(relicId);
+        this.audio.uiClick();
+      } else {
+        if (this.selectedChipIds.size >= slotLimit) {
+          const oldest = this.selectedChipIds.values().next().value;
+          if (oldest !== undefined) {
+            this.selectedChipIds.delete(oldest);
+          }
+        }
+        this.selectedChipIds.add(relicId);
+        this.audio.uiClick();
+      }
+      this.buildPickerChips();
+    }
+
+    clearChipSelection() {
+      if (this.selectedChipIds.size > 0) {
+        this.selectedChipIds.clear();
+        this.audio.uiClick();
+        this.buildPickerChips();
+      }
+    }
+
+    openStartingRelicPicker() {
+      if (!this.earnedRelicIds.length) {
+        this.startStageOneDirect([]);
+        return;
+      }
+      this.input.justPressed.clear();
+      this.selectedChipIds = new Set();
+      this.earnedScroll = 0;
+      this.pickerCursorIdx = 0;
+      this.mode = 'STARTING_RELIC_PICKER';
+      this.buildPickerChips();
+      this.audio.uiClick();
+    }
+
+    confirmStartingRelicLoadout() {
+      const chosenIds = [...this.selectedChipIds];
+      this.audio.relicSelect();
+      this.startStageOneDirect(chosenIds);
+    }
+
+    startStageOneDirect(equippedRelicIds = []) {
+      this.runTime = 0;
+      this.enemiesDefeated = 0;
+      this.totalEnemies = 0;
+      this.score = 0;
+      this.lives = STARTING_LIVES;
+      this.finalSummary = null;
+      this.paused = false;
+      this.hoverStart = false;
+      this.hoverContinue = false;
+      this.hoverStage2 = false;
+      this.hoverStage3 = false;
+      this.canvas.style.cursor = 'default';
+      this.loadStage(1, true, false);
+      this.player.setRelics(equippedRelicIds);
+      this.mode = 'PLAYING';
+
+      const activeList = this.player.getActiveRelicList();
+      if (activeList.length > 0) {
+        const label = activeList.map((r) => r.shortName).join(' + ');
+        this.spawnParticles(this.player.x, this.player.y - 34, activeList[0].accent, 24);
+        this.spawnFloatingText(this.player.x, this.player.y - 74, `${label} EQUIPPED!`, activeList[0].accent);
+      } else {
+        this.spawnFloatingText(this.player.x, this.player.y - 74, 'PURIST RUN (0 RELICS)', '#bfb299');
+      }
+    }
+
+    openEndOfStageDraft() {
+      this.input.justPressed.clear();
+      const unowned = this.getUnownedRelics();
+      if (unowned.length > 0) {
+        this.earnCandidateId = unowned[0].id;
+        this.earnCursorIdx = 0;
+        this.mode = 'RELIC_EARN';
+        this.buildEarnChips();
+      } else {
+        this.openEquipDraftFromOwnedPool();
+      }
+    }
+
+    openEquipDraftFromOwnedPool() {
+      this.input.justPressed.clear();
+      this.selectedChipIds = new Set();
+      this.earnedScroll = 0;
+      this.pickerCursorIdx = 0;
+      this.mode = 'RELIC_DRAFT';
+      this.buildPickerChips();
+    }
+
+    confirmDraftLoadout() {
+      const chosenIds = [...this.selectedChipIds];
+      this.player.setRelics(chosenIds);
+      this.audio.relicSelect();
+
+      const activeList = this.player.getActiveRelicList();
+      const bannerText = activeList.length > 0
+        ? `${activeList.map((r) => r.shortName).join(' + ')} EQUIPPED!`
+        : 'PURIST LOADOUT (0 RELICS)';
+      const bannerAccent = activeList.length > 0 ? activeList[0].accent : '#bfb299';
+
+      if (this.stageNum === 1 && window.Stage2) {
+        this.loadStage(2, false, true);
+        this.audio.resetMusic();
+        this.mode = 'PLAYING';
+        this.spawnParticles(this.player.x, this.player.y - 34, bannerAccent, 28);
+        this.spawnFloatingText(this.player.x, this.player.y - 74, bannerText, bannerAccent);
+        return;
+      }
+
+      if (this.stageNum === 2 && window.Stage3) {
+        this.loadStage(3, false, true);
+        this.audio.resetMusic();
+        this.mode = 'PLAYING';
+        this.spawnParticles(this.player.x, this.player.y - 34, bannerAccent, 28);
+        this.spawnFloatingText(this.player.x, this.player.y - 74, bannerText, bannerAccent);
+        return;
+      }
+
+      this.spawnParticles(this.level.chest.x + 34, this.level.chest.y + 10, bannerAccent, 34);
+      const timeBonus = Math.max(0, Math.round((720 - this.runTime) * 10));
+      const hpBonus = this.player.hp * 50;
+      const livesBonus = this.lives * 250;
+      const totalScore = this.score + timeBonus + hpBonus + livesBonus;
+      const relicNames = activeList.length > 0
+        ? activeList.map((r) => r.shortName).join(' + ')
+        : 'NONE (PURIST)';
+
+      this.finalSummary = {
+        timeText: formatRunTime(this.runTime),
+        enemiesText: `${this.enemiesDefeated} / ${this.totalEnemies} + All Bosses`,
+        relicName: relicNames,
+        relicAccent: bannerAccent,
+        tierText: `TIER ${this.playerTier} (${this.playerExp.toLocaleString()} EXP)`,
+        score: totalScore
+      };
+
+      this.mode = 'VICTORY';
     }
 
     getLogicalPoint(e) {
@@ -3251,6 +3761,7 @@
 
     loadStage(stageNumber, resetPlayerFull = false, keepRelics = true) {
       this.stageNum = stageNumber;
+      this.prevBossDefeated = false;
       if (stageNumber === 3 && window.Stage3) {
         this.level = new window.Stage3.MushroomCavesLevel(this.assets, this.audio, this.chestSprites);
         this.boss = new window.Stage3.MyconidStalker(this.assets, this.audio, SpriteAnimator);
@@ -3280,17 +3791,38 @@
       this.stageBannerTimer = 2.8;
     }
 
-    beginExpedition(keepRelics = false, startStage = 1) {
+    beginExpedition(keepRelics = false, startStage = 1, wipePool = false) {
       this.audio.unlock();
       this.audio.resetMusic();
       this.audio.startGame();
+
+      // Run EXP/Tier resets on every new run
+      this.resetRunExp();
+
+      // New Game starts cleanly at (0/4) unless continuing/keeping relics
+      if (wipePool || !keepRelics) {
+        this.clearEarnedPool();
+      }
+
+      if (!keepRelics && startStage === 1) {
+        this.startStageOneDirect([]);
+        return;
+      }
+
+      if (keepRelics && startStage === 1) {
+        this.openStartingRelicPicker();
+        return;
+      }
+
       this.runTime = 0;
       this.enemiesDefeated = 0;
       this.totalEnemies = 0;
       this.score = 0;
+      this.lives = STARTING_LIVES;
       this.finalSummary = null;
       this.paused = false;
       this.hoverStart = false;
+      this.hoverContinue = false;
       this.hoverStage2 = false;
       this.hoverStage3 = false;
       this.canvas.style.cursor = 'default';
@@ -3298,82 +3830,66 @@
       this.mode = 'PLAYING';
     }
 
-    selectDraftRelic(idx) {
-      const card = this.draftCards[idx];
-      if (!card) return;
-      const relic = card.relic;
-      this.player.grantRelic(relic.id);
-      this.audio.relicSelect();
-
-      // Advance from Stage 1 to Stage 2 (Steampunk Factory)
-      if (this.stageNum === 1 && window.Stage2) {
-        this.loadStage(2, false, true);
-        this.audio.resetMusic();
-        this.mode = 'PLAYING';
-        this.spawnParticles(this.player.x, this.player.y - 34, relic.accent, 28);
-        this.spawnFloatingText(this.player.x, this.player.y - 74, `${relic.name} EQUIPPED!`, relic.accent);
-        return;
-      }
-
-      // Advance from Stage 2 to Stage 3 (Mushroom Caves)
-      if (this.stageNum === 2 && window.Stage3) {
-        this.loadStage(3, false, true);
-        this.audio.resetMusic();
-        this.mode = 'PLAYING';
-        this.spawnParticles(this.player.x, this.player.y - 34, relic.accent, 28);
-        this.spawnFloatingText(this.player.x, this.player.y - 74, `${relic.name} EQUIPPED!`, relic.accent);
-        return;
-      }
-
-      // Final Campaign Victory after clearing Stage 3
-      this.spawnParticles(this.level.chest.x + 34, this.level.chest.y + 10, relic.accent, 34);
-      const timeBonus = Math.max(0, Math.round((720 - this.runTime) * 10));
-      const hpBonus = this.player.hp * 50;
-      const totalScore = this.score + timeBonus + hpBonus;
-
-      this.finalSummary = {
-        timeText: formatRunTime(this.runTime),
-        enemiesText: `${this.enemiesDefeated} / ${this.totalEnemies} + All Bosses`,
-        relicName: Array.from(this.player.relics).map((id) => id.toUpperCase()).join(' + '),
-        relicAccent: relic.accent,
-        score: totalScore
-      };
-
-      this.mode = 'VICTORY';
-    }
-
     bindPointerEvents() {
       this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
       this.canvas.addEventListener('mousemove', (e) => {
         const pt = this.getLogicalPoint(e);
+        this.syncTitleLayout();
+        const hasEarned = this.earnedRelicIds.length > 0;
         this.hoverCmd = this.pointInRect(pt, this.cmdBtn);
         this.hoverStart = this.mode === 'TITLE' && !this.paused && this.pointInRect(pt, this.startBtn);
+        this.hoverContinue = this.mode === 'TITLE' && !this.paused && hasEarned && this.pointInRect(pt, this.continueBtn);
         this.hoverStage2 = this.mode === 'TITLE' && !this.paused && this.pointInRect(pt, this.stage2Btn);
         this.hoverStage3 = this.mode === 'TITLE' && !this.paused && this.pointInRect(pt, this.stage3Btn);
         this.hoverResume = this.paused && this.pointInRect(pt, this.resumeBtn);
         this.hoverNextRun = this.mode === 'VICTORY' && this.pointInRect(pt, this.nextRunBtn);
         this.hoverFreshRun = this.mode === 'VICTORY' && this.pointInRect(pt, this.freshRunBtn);
+        this.hoverGameOverKeep = this.mode === 'GAMEOVER' && this.pointInRect(pt, this.gameOverKeepBtn);
+        this.hoverGameOverFresh = this.mode === 'GAMEOVER' && this.pointInRect(pt, this.gameOverFreshBtn);
 
-        let hoveringDraftCard = false;
-        if (this.mode === 'RELIC_DRAFT') {
-          this.draftCards.forEach((c, idx) => {
-            if (this.pointInRect(pt, c)) {
-              this.draftSelectedIdx = idx;
-              hoveringDraftCard = true;
+        let hoveringChip = false;
+        if (this.mode === 'RELIC_EARN') {
+          this.hoverEarnConfirm = this.pointInRect(pt, this.earnConfirmBtn);
+          this.hoverPickerConfirm = false;
+          this.hoverPickerClear = false;
+          this.earnChips.forEach((chip, idx) => {
+            if (this.pointInRect(pt, chip)) {
+              this.earnCursorIdx = idx;
+              hoveringChip = true;
             }
           });
+        } else if (this.mode === 'STARTING_RELIC_PICKER' || this.mode === 'RELIC_DRAFT') {
+          this.hoverEarnConfirm = false;
+          this.hoverPickerConfirm = this.pointInRect(pt, this.pickerConfirmBtn);
+          this.hoverPickerClear = this.selectedChipIds.size > 0 && this.pointInRect(pt, this.pickerClearBtn);
+          this.pickerChips.forEach((chip, idx) => {
+            if (this.pointInRect(pt, chip)) {
+              this.pickerCursorIdx = idx;
+              hoveringChip = true;
+            }
+          });
+        } else {
+          this.hoverEarnConfirm = false;
+          this.hoverPickerConfirm = false;
+          this.hoverPickerClear = false;
         }
 
         this.canvas.style.cursor = (
           this.hoverCmd ||
           this.hoverStart ||
+          this.hoverContinue ||
           this.hoverStage2 ||
           this.hoverStage3 ||
           this.hoverResume ||
-          hoveringDraftCard ||
+          hoveringChip ||
+          this.hoverEarnConfirm ||
+          this.hoverPickerConfirm ||
+          this.hoverPickerClear ||
           this.hoverNextRun ||
-          this.hoverFreshRun
+          this.hoverFreshRun ||
+          this.hoverGameOverKeep ||
+          this.hoverGameOverFresh
         ) ? 'pointer' : 'default';
       });
 
@@ -3390,23 +3906,63 @@
         if (e.button !== 0) return;
         const pt = this.getLogicalPoint(e);
 
-        if (this.mode === 'RELIC_DRAFT') {
-          for (let i = 0; i < this.draftCards.length; i++) {
-            if (this.pointInRect(pt, this.draftCards[i])) {
-              this.selectDraftRelic(i);
+        if (this.mode === 'RELIC_EARN') {
+          for (let i = 0; i < this.earnChips.length; i++) {
+            const chip = this.earnChips[i];
+            if (this.pointInRect(pt, chip)) {
+              this.selectEarnCandidate(chip.relic.id);
               return;
             }
+          }
+          if (this.pointInRect(pt, this.earnConfirmBtn)) {
+            this.confirmEarnRelic();
+            return;
+          }
+          return;
+        }
+
+        if (this.mode === 'STARTING_RELIC_PICKER' || this.mode === 'RELIC_DRAFT') {
+          for (let i = 0; i < this.pickerChips.length; i++) {
+            const chip = this.pickerChips[i];
+            if (this.pointInRect(pt, chip)) {
+              this.toggleChipSelection(chip.relic.id);
+              return;
+            }
+          }
+          if (this.selectedChipIds.size > 0 && this.pointInRect(pt, this.pickerClearBtn)) {
+            this.clearChipSelection();
+            return;
+          }
+          if (this.pointInRect(pt, this.pickerConfirmBtn)) {
+            if (this.mode === 'STARTING_RELIC_PICKER') {
+              this.confirmStartingRelicLoadout();
+            } else {
+              this.confirmDraftLoadout();
+            }
+            return;
           }
           return;
         }
 
         if (this.mode === 'VICTORY') {
           if (this.pointInRect(pt, this.nextRunBtn)) {
-            this.beginExpedition(true, 1);
+            this.beginExpedition(true, 1, false);
             return;
           }
           if (this.pointInRect(pt, this.freshRunBtn)) {
-            this.beginExpedition(false, 1);
+            this.beginExpedition(false, 1, true);
+            return;
+          }
+          return;
+        }
+
+        if (this.mode === 'GAMEOVER') {
+          if (this.pointInRect(pt, this.gameOverKeepBtn)) {
+            this.beginExpedition(true, 1, false);
+            return;
+          }
+          if (this.pointInRect(pt, this.gameOverFreshBtn)) {
+            this.beginExpedition(false, 1, true);
             return;
           }
           return;
@@ -3429,16 +3985,22 @@
         }
 
         if (this.mode === 'TITLE') {
+          this.syncTitleLayout();
+          if (this.pointInRect(pt, this.startBtn)) {
+            this.beginExpedition(false, 1, true);
+            return;
+          }
+          if (this.earnedRelicIds.length > 0 && this.pointInRect(pt, this.continueBtn)) {
+            this.beginExpedition(true, 1, false);
+            return;
+          }
           if (this.pointInRect(pt, this.stage2Btn)) {
-            this.beginExpedition(false, 2);
+            this.beginExpedition(false, 2, true);
             return;
           }
           if (this.pointInRect(pt, this.stage3Btn)) {
-            this.beginExpedition(false, 3);
+            this.beginExpedition(false, 3, true);
             return;
-          }
-          if (e.pointerType !== 'touch') {
-            this.beginExpedition(false, 1);
           }
           return;
         }
@@ -3455,8 +4017,8 @@
       this.canvas.style.height = `${Math.floor(LOGICAL_H * scale)}px`;
     }
 
-    restart(keepRelics = false) {
-      this.beginExpedition(keepRelics, 1);
+    restart(keepRelics = false, wipePool = !keepRelics) {
+      this.beginExpedition(keepRelics, 1, wipePool);
     }
 
     triggerHitstop(duration) { this.hitstopTimer = Math.max(this.hitstopTimer, duration); }
@@ -3557,26 +4119,79 @@
         this.audio.unlock();
       }
       const isBossMusic = this.mode === 'PLAYING' && this.boss.active && !this.boss.defeated;
-      this.audio.updateMusic(this.paused || this.mode === 'RELIC_DRAFT', isBossMusic, this.boss.enraged, this.stageNum);
+      this.audio.updateMusic(
+        this.paused || this.mode === 'RELIC_EARN' || this.mode === 'RELIC_DRAFT' || this.mode === 'STARTING_RELIC_PICKER',
+        isBossMusic,
+        this.boss.enraged,
+        this.stageNum
+      );
 
       if (this.input.wasPressed('KeyM')) this.audio.toggleMute();
 
-      if (this.mode === 'RELIC_DRAFT') {
+      if (this.mode === 'RELIC_EARN') {
         this.time += dt;
-        if (this.input.wasPressed('ArrowLeft', 'KeyA')) {
-          this.draftSelectedIdx = (this.draftSelectedIdx + 2) % 3;
-          this.audio.uiClick();
-        } else if (this.input.wasPressed('ArrowRight', 'KeyD')) {
-          this.draftSelectedIdx = (this.draftSelectedIdx + 1) % 3;
-          this.audio.uiClick();
-        } else if (this.input.wasPressed('Digit1', 'Numpad1')) {
-          this.selectDraftRelic(0);
-        } else if (this.input.wasPressed('Digit2', 'Numpad2')) {
-          this.selectDraftRelic(1);
-        } else if (this.input.wasPressed('Digit3', 'Numpad3')) {
-          this.selectDraftRelic(2);
-        } else if (this.input.wasPressed('Enter', 'Space')) {
-          this.selectDraftRelic(this.draftSelectedIdx);
+        this.buildEarnChips();
+
+        if (this.earnChips.length > 0) {
+          if (this.input.wasPressed('ArrowLeft', 'KeyA')) {
+            this.earnCursorIdx = (this.earnCursorIdx - 1 + this.earnChips.length) % this.earnChips.length;
+            this.earnCandidateId = this.earnChips[this.earnCursorIdx].relic.id;
+            this.audio.uiClick();
+          } else if (this.input.wasPressed('ArrowRight', 'KeyD')) {
+            this.earnCursorIdx = (this.earnCursorIdx + 1) % this.earnChips.length;
+            this.earnCandidateId = this.earnChips[this.earnCursorIdx].relic.id;
+            this.audio.uiClick();
+          } else if (this.input.wasPressed('Digit1', 'Numpad1')) {
+            if (this.earnChips[0]) this.selectEarnCandidate(this.earnChips[0].relic.id);
+          } else if (this.input.wasPressed('Digit2', 'Numpad2')) {
+            if (this.earnChips[1]) this.selectEarnCandidate(this.earnChips[1].relic.id);
+          } else if (this.input.wasPressed('Digit3', 'Numpad3')) {
+            if (this.earnChips[2]) this.selectEarnCandidate(this.earnChips[2].relic.id);
+          } else if (this.input.wasPressed('Digit4', 'Numpad4')) {
+            if (this.earnChips[3]) this.selectEarnCandidate(this.earnChips[3].relic.id);
+          }
+        }
+
+        if (this.input.wasPressed('Enter', 'Space')) {
+          this.confirmEarnRelic();
+        }
+        this.input.endFrame();
+        return;
+      }
+
+      if (this.mode === 'STARTING_RELIC_PICKER' || this.mode === 'RELIC_DRAFT') {
+        this.time += dt;
+        this.buildPickerChips();
+
+        if (this.pickerChips.length > 0) {
+          if (this.input.wasPressed('ArrowLeft', 'KeyA')) {
+            this.pickerCursorIdx = (this.pickerCursorIdx - 1 + this.pickerChips.length) % this.pickerChips.length;
+            this.audio.uiClick();
+          } else if (this.input.wasPressed('ArrowRight', 'KeyD')) {
+            this.pickerCursorIdx = (this.pickerCursorIdx + 1) % this.pickerChips.length;
+            this.audio.uiClick();
+          } else if (this.input.wasPressed('Space')) {
+            const chip = this.pickerChips[this.pickerCursorIdx];
+            if (chip) this.toggleChipSelection(chip.relic.id);
+          } else if (this.input.wasPressed('Digit1', 'Numpad1')) {
+            if (this.pickerChips[0]) this.toggleChipSelection(this.pickerChips[0].relic.id);
+          } else if (this.input.wasPressed('Digit2', 'Numpad2')) {
+            if (this.pickerChips[1]) this.toggleChipSelection(this.pickerChips[1].relic.id);
+          } else if (this.input.wasPressed('Digit3', 'Numpad3')) {
+            if (this.pickerChips[2]) this.toggleChipSelection(this.pickerChips[2].relic.id);
+          } else if (this.input.wasPressed('Digit4', 'Numpad4')) {
+            if (this.pickerChips[3]) this.toggleChipSelection(this.pickerChips[3].relic.id);
+          }
+        }
+
+        if (this.input.wasPressed('Backspace', 'Delete', 'KeyC')) {
+          this.clearChipSelection();
+        } else if (this.input.wasPressed('Enter')) {
+          if (this.mode === 'STARTING_RELIC_PICKER') {
+            this.confirmStartingRelicLoadout();
+          } else {
+            this.confirmDraftLoadout();
+          }
         }
         this.input.endFrame();
         return;
@@ -3584,13 +4199,13 @@
 
       if (this.mode === 'VICTORY') {
         this.time += dt;
-        if (this.input.wasPressed('Enter', 'Space')) {
-          this.beginExpedition(true, 1);
+        if (this.input.wasPressed('Enter')) {
+          this.beginExpedition(true, 1, false);
           this.input.endFrame();
           return;
         }
         if (this.input.wasPressed('KeyR')) {
-          this.beginExpedition(false, 1);
+          this.beginExpedition(false, 1, true);
           this.input.endFrame();
           return;
         }
@@ -3598,7 +4213,23 @@
         return;
       }
 
-      if (this.input.wasPressed('Escape', 'KeyP', 'KeyH') && (this.mode === 'PLAYING' || this.mode === 'TITLE')) {
+      if (this.mode === 'GAMEOVER') {
+        this.time += dt;
+        if (this.input.wasPressed('Enter')) {
+          this.beginExpedition(true, 1, false);
+          this.input.endFrame();
+          return;
+        }
+        if (this.input.wasPressed('KeyR')) {
+          this.beginExpedition(false, 1, true);
+          this.input.endFrame();
+          return;
+        }
+        this.input.endFrame();
+        return;
+      }
+
+      if (this.input.wasPressed('Tab', 'Escape', 'KeyP', 'KeyH') && (this.mode === 'PLAYING' || this.mode === 'TITLE')) {
         this.paused = !this.paused;
         this.audio.uiClick();
         this.input.endFrame();
@@ -3606,18 +4237,19 @@
       }
 
       if (this.mode === 'TITLE') {
+        this.syncTitleLayout();
         if (!this.paused && this.input.wasPressed('Digit2', 'Numpad2')) {
-          this.beginExpedition(false, 2);
+          this.beginExpedition(false, 2, true);
           this.input.endFrame();
           return;
         }
         if (!this.paused && this.input.wasPressed('Digit3', 'Numpad3')) {
-          this.beginExpedition(false, 3);
+          this.beginExpedition(false, 3, true);
           this.input.endFrame();
           return;
         }
-        if (!this.paused && this.input.wasPressed('Enter', 'Space')) {
-          this.beginExpedition(false, 1);
+        if (!this.paused && this.input.wasPressed('Enter')) {
+          this.beginExpedition(false, 1, true);
           this.input.endFrame();
           return;
         }
@@ -3631,7 +4263,7 @@
       }
 
       if (this.input.wasPressed('KeyR')) {
-        this.restart(false);
+        this.restart(false, true);
         this.input.endFrame();
         return;
       }
@@ -3760,7 +4392,7 @@
         }
 
         if (this.mode === 'PLAYING' && rectsOverlap(orb, this.player.getBounds())) {
-          if (this.player.shieldActive && this.player.relics.has('mirror')) {
+          if (this.player.shieldActive && this.player.hasRelic('mirror')) {
             this.player.takeDamage(1, Math.sign(orb.vx) || -this.player.facing, this, 'projectile');
             this.reflectProjectile(orb);
           } else {
@@ -3776,6 +4408,13 @@
         this.level.updateHazardsAndEnemies(dt, this.player, this);
         this.boss.update(dt, this.player, this.level, this);
 
+        if (this.boss.defeated && !this.prevBossDefeated) {
+          this.prevBossDefeated = true;
+          if (this.stageNum >= 2) {
+            this.awardExp(1400, this.boss.x, this.boss.y - 110);
+          }
+        }
+
         if (this.boss.defeated && !this.level.arenaCleared) {
           this.level.arenaCleared = true;
           this.level.arenaLocked = false;
@@ -3784,8 +4423,7 @@
         if (this.level.arenaCleared && !this.level.chest.opened) {
           if (rectsOverlap(this.player.getBounds(), this.level.chest)) {
             this.level.chest.opened = true;
-            this.draftSelectedIdx = 0;
-            this.mode = 'RELIC_DRAFT';
+            this.openEndOfStageDraft();
             this.audio.setMusicActive(false);
             this.audio.chestOpen();
             this.spawnParticles(this.level.chest.x + 34, this.level.chest.y + 16, '#ffd166', 32);
@@ -3793,8 +4431,18 @@
         }
 
         if (this.player.hp <= 0) {
-          this.mode = 'GAMEOVER';
-          this.audio.setMusicActive(false);
+          if (this.lives > 1) {
+            this.lives--;
+            this.audio.lifeLost();
+            this.addShake(10, 0.28);
+            this.spawnParticles(this.player.x, this.player.y - 32, '#ff6b6b', 22);
+            this.player.respawnOnExtraLife(this.level);
+            this.spawnFloatingText(this.player.x, this.player.y - 78, `LIFE LOST! (${this.lives} LEFT)`, '#ff758f');
+          } else {
+            this.lives = 0;
+            this.mode = 'GAMEOVER';
+            this.audio.setMusicActive(false);
+          }
         }
       }
 
@@ -3806,6 +4454,9 @@
     }
 
     drawTitleOverlay(ctx) {
+      this.syncTitleLayout();
+      const hasEarned = this.earnedRelicIds.length > 0;
+
       const vig = ctx.createRadialGradient(LOGICAL_W * 0.5, LOGICAL_H * 0.44, 180, LOGICAL_W * 0.5, LOGICAL_H * 0.5, 760);
       vig.addColorStop(0, 'rgba(14, 11, 18, 0.12)');
       vig.addColorStop(1, 'rgba(14, 11, 18, 0.52)');
@@ -3821,7 +4472,7 @@
       }
 
       const bx = (LOGICAL_W - 720) * 0.5;
-      const by = 96;
+      const by = 92;
       const bw = 720;
       const bh = 232;
 
@@ -3874,7 +4525,12 @@
       ctx.fillStyle = '#6cf7ff';
       ctx.fillText('GROTTO SPELUNKER', LOGICAL_W * 0.5, by + 186);
 
-      // Start Expedition (Stage 1) Button
+      const tierLine = `3 LIVES PER RUN  •  ROGUELIKE EXP  •  EARNED POOL: ${this.earnedRelicIds.length}/${RELIC_CATALOG.length}`;
+      ctx.fillStyle = '#9effd2';
+      ctx.font = 'bold 12px Courier New';
+      ctx.fillText(tierLine, LOGICAL_W * 0.5, by + 214);
+
+      // New Game Button (wipes pool to 0/4)
       const sb = this.startBtn;
       const hovered = this.hoverStart && !this.paused;
       ctx.fillStyle = hovered ? '#423226' : 'rgba(26, 20, 28, 0.92)';
@@ -3887,10 +4543,24 @@
       ctx.strokeRect(sb.x + 4, sb.y + 4, sb.w - 8, sb.h - 8);
 
       ctx.fillStyle = hovered ? '#ffd166' : '#f4e8d1';
-      ctx.font = 'bold 18px Courier New';
-      ctx.fillText('START EXPEDITION', sb.x + sb.w * 0.5, sb.y + 30);
+      ctx.font = 'bold 17px Courier New';
+      ctx.fillText('NEW GAME', sb.x + sb.w * 0.5, sb.y + 28);
 
-      // Stage 2 Direct Launch Button
+      // Continue Game Button (keeps earned relics pool when > 0)
+      if (hasEarned) {
+        const cb = this.continueBtn;
+        const hCont = this.hoverContinue && !this.paused;
+        ctx.fillStyle = hCont ? '#263834' : 'rgba(20, 26, 28, 0.92)';
+        ctx.fillRect(cb.x, cb.y, cb.w, cb.h);
+        ctx.strokeStyle = hCont ? '#9effd2' : '#5ef6ff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cb.x, cb.y, cb.w, cb.h);
+
+        ctx.fillStyle = hCont ? '#9effd2' : '#e8fff8';
+        ctx.font = 'bold 15px Courier New';
+        ctx.fillText(`CONTINUE GAME (${this.earnedRelicIds.length})`, cb.x + cb.w * 0.5, cb.y + 26);
+      }
+
       const s2 = this.stage2Btn;
       const h2 = this.hoverStage2 && !this.paused;
       ctx.fillStyle = h2 ? '#2c3545' : 'rgba(20, 23, 30, 0.9)';
@@ -3901,9 +4571,8 @@
 
       ctx.fillStyle = h2 ? '#ffba08' : '#cfd8e3';
       ctx.font = 'bold 12px Courier New';
-      ctx.fillText('[ 2 ] STEAMPUNK FACTORY', s2.x + s2.w * 0.5, s2.y + 24);
+      ctx.fillText('[ 2 ] STEAMPUNK FACTORY', s2.x + s2.w * 0.5, s2.y + 23);
 
-      // Stage 3 Direct Launch Button
       const s3 = this.stage3Btn;
       const h3 = this.hoverStage3 && !this.paused;
       ctx.fillStyle = h3 ? '#2a1e3d' : 'rgba(20, 17, 30, 0.9)';
@@ -3914,26 +4583,30 @@
 
       ctx.fillStyle = h3 ? '#e0aaff' : '#d8b4fe';
       ctx.font = 'bold 12px Courier New';
-      ctx.fillText('[ 3 ] MUSHROOM CAVES', s3.x + s3.w * 0.5, s3.y + 24);
+      ctx.fillText('[ 3 ] MUSHROOM CAVES', s3.x + s3.w * 0.5, s3.y + 23);
 
       const pulse = 0.65 + Math.sin(this.time * 4.5) * 0.35;
       ctx.fillStyle = `rgba(244, 232, 209, ${pulse})`;
       ctx.font = 'bold 13px Courier New';
       const audioHint = this.audio.muted ? 'Audio Muted [M]' : '16-Bit Soundtrack Enabled [M: Mute]';
-      ctx.fillText(`[ ENTER ] Stage 1  •  [ 2 ] Stage 2  •  [ 3 ] Stage 3  •  ${audioHint}`, LOGICAL_W * 0.5, s2.y + 62);
+      ctx.fillText(`[ ENTER ] New Game  •  [ 2 ] Stage 2  •  [ 3 ] Stage 3  •  ${audioHint}`, LOGICAL_W * 0.5, s2.y + 58);
 
       ctx.textAlign = 'left';
     }
 
-    drawRelicEmblem(ctx, id, cx, cy, time) {
-      const pulse = 36 + Math.sin(time * 6) * 4;
+    drawRelicEmblem(ctx, id, cx, cy, time, scale = 1) {
+      const pulse = (32 + Math.sin(time * 6) * 3) * scale;
       const glowColor = id === 'arc'
         ? 'rgba(94, 246, 255, 0.38)'
         : id === 'mirror'
           ? 'rgba(255, 209, 102, 0.42)'
-          : 'rgba(255, 117, 143, 0.42)';
+          : id === 'double_jump'
+            ? 'rgba(158, 255, 210, 0.40)'
+            : id === 'heart'
+              ? 'rgba(255, 117, 143, 0.42)'
+              : 'rgba(191, 178, 153, 0.22)';
 
-      const glow = ctx.createRadialGradient(cx, cy, 4, cx, cy, pulse);
+      const glow = ctx.createRadialGradient(cx, cy, 3 * scale, cx, cy, pulse);
       glow.addColorStop(0, glowColor);
       glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = glow;
@@ -3943,6 +4616,7 @@
 
       ctx.save();
       ctx.translate(Math.round(cx), Math.round(cy));
+      ctx.scale(scale, scale);
 
       if (id === 'arc') {
         ctx.fillStyle = '#148aa8';
@@ -3969,6 +4643,23 @@
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(-4, -8, 4, 10);
         ctx.fillRect(0, 2, 4, 6);
+      } else if (id === 'double_jump') {
+        const lift = Math.round(Math.sin(time * 7) * 3);
+        ctx.fillStyle = '#1b8ca8';
+        ctx.fillRect(-12, 4 - lift, 24, 5);
+        ctx.fillRect(-8, 9 - lift, 16, 4);
+        ctx.fillStyle = '#9effd2';
+        ctx.fillRect(-10, 5 - lift, 20, 3);
+
+        ctx.fillStyle = '#25b874';
+        ctx.fillRect(-14, -10 + lift, 28, 6);
+        ctx.fillRect(-9, -16 + lift, 18, 6);
+        ctx.fillRect(-4, -22 + lift, 8, 6);
+        ctx.fillStyle = '#9effd2';
+        ctx.fillRect(-10, -9 + lift, 20, 4);
+        ctx.fillRect(-6, -15 + lift, 12, 5);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-2, -18 + lift, 4, 6);
       } else if (id === 'heart') {
         ctx.fillStyle = '#241b15';
         ctx.fillRect(-16, -14, 32, 20);
@@ -3990,86 +4681,331 @@
         ctx.fillRect(-3, -6, 6, 12);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(-10, -8, 3, 3);
+      } else {
+        ctx.strokeStyle = '#8c7256';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-14, -14, 28, 28);
+        ctx.fillStyle = '#bfb299';
+        ctx.fillRect(-7, -2, 14, 4);
       }
 
       ctx.restore();
     }
 
-    drawRelicDraftOverlay(ctx) {
-      ctx.fillStyle = 'rgba(10, 8, 14, 0.78)';
+    drawEarnChip(ctx, chip, chipIdx) {
+      const chosen = chip.relic.id === this.earnCandidateId;
+      const focused = chipIdx === this.earnCursorIdx;
+      const cx = chip.x;
+      const cy = chip.y;
+
+      ctx.fillStyle = chosen ? '#2a2233' : (focused ? '#221c29' : '#18131d');
+      ctx.fillRect(cx, cy, chip.w, chip.h);
+
+      ctx.strokeStyle = chosen ? '#ffd166' : (focused ? '#9effd2' : '#5e4c3c');
+      ctx.lineWidth = chosen ? 3 : 2;
+      ctx.strokeRect(cx, cy, chip.w, chip.h);
+
+      if (chosen) {
+        ctx.fillStyle = '#ffd166';
+        ctx.fillRect(cx + chip.w - 78, cy + 7, 70, 16);
+        ctx.fillStyle = '#141017';
+        ctx.font = 'bold 10px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText('SELECTED', cx + chip.w - 43, cy + 18);
+      } else {
+        ctx.fillStyle = '#8c7256';
+        ctx.font = 'bold 10px Courier New';
+        ctx.textAlign = 'right';
+        ctx.fillText(`[${chipIdx + 1}] ${chip.relic.tag}`, cx + chip.w - 10, cy + 18);
+      }
+
+      this.drawRelicEmblem(ctx, chip.relic.id, cx + 38, cy + chip.h * 0.5 + 2, this.time, 0.78);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = chosen ? '#ffffff' : '#f4e8d1';
+      ctx.font = 'bold 14px Courier New';
+      ctx.fillText(chip.relic.name, cx + 74, cy + 44);
+
+      ctx.fillStyle = '#d6cbb8';
+      ctx.font = '11px Courier New';
+      ctx.fillText(chip.relic.summary, cx + 74, cy + 65);
+
+      ctx.fillStyle = chosen ? '#ffd166' : '#9e927d';
+      ctx.font = 'bold 11px Courier New';
+      ctx.fillText(chosen ? '✓ CLAIM TO POOL' : 'CLICK TO SELECT', cx + 74, cy + chip.h - 14);
+    }
+
+    drawRelicEarnOverlay(ctx) {
+      this.buildEarnChips();
+      const unownedCount = this.earnChips.length;
+      const selectedRelic = RELIC_CATALOG.find((r) => r.id === this.earnCandidateId);
+
+      ctx.fillStyle = 'rgba(10, 8, 14, 0.84)';
       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffd166';
-      ctx.font = 'bold 30px Courier New';
-      const draftHeader = this.stageNum === 1
-        ? 'TEMPLE RELIC UNLOCKED'
-        : (this.stageNum === 2 ? 'FACTORY RELIC UNLOCKED' : 'FUNGAL RELIC UNLOCKED');
-      ctx.fillText(draftHeader, LOGICAL_W * 0.5, 118);
+      ctx.font = 'bold 28px Courier New';
+      const header = this.stageNum === 1
+        ? 'TEMPLE RELIC CHEST — EARN RELIC'
+        : (this.stageNum === 2 ? 'FACTORY RELIC CHEST — EARN RELIC' : 'FUNGAL RELIC CHEST — EARN RELIC');
+      ctx.fillText(header, LOGICAL_W * 0.5, 114);
 
-      ctx.fillStyle = '#e8dec8';
-      ctx.font = '15px Courier New';
-      const draftSub = this.stageNum === 1
-        ? 'Choose 1 Permanent Upgrade Before Entering Steampunk Factory'
-        : (this.stageNum === 2
-          ? 'Choose 1 Permanent Upgrade Before Entering Mushroom Caves'
-          : 'Choose 1 Permanent Upgrade to Complete Your Expedition');
-      ctx.fillText(draftSub, LOGICAL_W * 0.5, 152);
+      ctx.fillStyle = '#9effd2';
+      ctx.font = 'bold 14px Courier New';
+      ctx.fillText(
+        `CHOOSE 1 OF ${unownedCount} UNOWNED RELIC${unownedCount === 1 ? '' : 'S'} TO ADD TO YOUR OWNED POOL`,
+        LOGICAL_W * 0.5,
+        146
+      );
 
-      this.draftCards.forEach((card, idx) => {
-        const selected = idx === this.draftSelectedIdx;
-        const alreadyOwned = this.player.relics.has(card.relic.id);
-        const cx = card.x;
-        const cy = card.y;
+      const boxX = 110, boxY = 188, boxW = LOGICAL_W - 220, boxH = 246;
+      ctx.fillStyle = 'rgba(24, 19, 30, 0.72)';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = '#b89668';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
 
-        ctx.fillStyle = selected ? '#28202c' : '#19141d';
-        ctx.fillRect(cx, cy, card.w, card.h);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffd166';
+      ctx.font = 'bold 13px Courier New';
+      ctx.fillText(`AVAILABLE TO EARN (${unownedCount} REMAINING)`, boxX + 18, boxY + 24);
 
-        ctx.strokeStyle = selected ? card.relic.accent : '#6e5844';
-        ctx.lineWidth = selected ? 3 : 2;
-        ctx.strokeRect(cx, cy, card.w, card.h);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#bfb299';
+      ctx.font = '12px Courier New';
+      ctx.fillText(`Owned Pool: ${this.earnedRelicIds.length}/${RELIC_CATALOG.length}`, boxX + boxW - 18, boxY + 24);
+      ctx.textAlign = 'left';
 
-        ctx.strokeStyle = '#2d221c';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(cx + 5, cy + 5, card.w - 10, card.h - 10);
+      this.earnChips.forEach((chip, idx) => this.drawEarnChip(ctx, chip, idx));
 
-        ctx.fillStyle = selected ? card.relic.accent : '#8c7256';
-        ctx.font = 'bold 13px Courier New';
-        ctx.fillText(`[ ${idx + 1} ]  ${card.relic.tag}`, cx + card.w * 0.5, cy + 32);
+      const cb = this.earnConfirmBtn;
+      ctx.fillStyle = this.hoverEarnConfirm ? '#423226' : '#2c221c';
+      ctx.fillRect(cb.x, cb.y, cb.w, cb.h);
+      ctx.strokeStyle = this.hoverEarnConfirm ? '#ffd166' : '#9effd2';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cb.x, cb.y, cb.w, cb.h);
 
-        this.drawRelicEmblem(ctx, card.relic.id, cx + card.w * 0.5, cy + 96, this.time);
-
-        ctx.fillStyle = selected ? '#ffffff' : '#f4e8d1';
-        ctx.font = 'bold 18px Courier New';
-        ctx.fillText(card.relic.name, cx + card.w * 0.5, cy + 162);
-
-        if (alreadyOwned) {
-          ctx.fillStyle = '#9effd2';
-          ctx.font = 'bold 11px Courier New';
-          ctx.fillText('(EQUIPPED)', cx + card.w * 0.5, cy + 180);
-        }
-
-        ctx.fillStyle = '#d6cbb8';
-        ctx.font = '13px Courier New';
-        card.relic.lines.forEach((line, lIdx) => {
-          ctx.fillText(line, cx + card.w * 0.5, cy + 206 + lIdx * 21);
-        });
-
-        ctx.fillStyle = selected ? card.relic.accent : '#8c7256';
-        ctx.font = 'bold 13px Courier New';
-        const ctaLabel = this.stageNum === 1
-          ? '► ENTER STAGE 2 ◄'
-          : (this.stageNum === 2 ? '► ENTER STAGE 3 ◄' : '► CLAIM RELIC ◄');
-        ctx.fillText(
-          selected ? ctaLabel : 'SELECT',
-          cx + card.w * 0.5,
-          cy + card.h - 20
-        );
-      });
+      ctx.textAlign = 'center';
+      ctx.fillStyle = this.hoverEarnConfirm ? '#ffd166' : '#f4e8d1';
+      ctx.font = 'bold 14px Courier New';
+      const earnLabel = selectedRelic
+        ? `► EARN ${selectedRelic.name} & PICK LOADOUT ◄`
+        : '► CONTINUE TO LOADOUT ◄';
+      ctx.fillText(earnLabel, cb.x + cb.w * 0.5, cb.y + 29);
 
       ctx.fillStyle = '#bfb299';
-      ctx.font = '13px Courier New';
-      ctx.fillText('Press [ 1 / 2 / 3 ], [ A / D + ENTER ], or Click a Relic Card', LOGICAL_W * 0.5, 574);
+      ctx.font = '12px Courier New';
+      ctx.fillText('Click or Press [ 1-4 / ← → ] to Choose  •  [ ENTER ] to Add to Owned Pool', LOGICAL_W * 0.5, 560);
+      ctx.textAlign = 'left';
+    }
+
+    drawRewardChip(ctx, chip, chipIdx) {
+      const selected = this.selectedChipIds.has(chip.relic.id);
+      const focused = chipIdx === this.pickerCursorIdx;
+      const cx = chip.x;
+      const cy = chip.y;
+
+      ctx.fillStyle = selected ? '#2a2233' : (focused ? '#221c29' : '#18131d');
+      ctx.fillRect(cx, cy, chip.w, chip.h);
+
+      ctx.strokeStyle = selected
+        ? chip.relic.accent
+        : (focused ? '#ffd166' : '#5e4c3c');
+      ctx.lineWidth = selected ? 3 : 2;
+      ctx.strokeRect(cx, cy, chip.w, chip.h);
+
+      if (selected) {
+        ctx.fillStyle = chip.relic.accent;
+        ctx.fillRect(cx + chip.w - 76, cy + 7, 68, 16);
+        ctx.fillStyle = '#141017';
+        ctx.font = 'bold 10px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText('EQUIPPED', cx + chip.w - 42, cy + 18);
+      } else {
+        ctx.fillStyle = '#8c7256';
+        ctx.font = 'bold 10px Courier New';
+        ctx.textAlign = 'right';
+        ctx.fillText(`[${chipIdx + 1}] ${chip.relic.tag}`, cx + chip.w - 10, cy + 18);
+      }
+
+      this.drawRelicEmblem(ctx, chip.relic.id, cx + 38, cy + chip.h * 0.5 + 2, this.time, 0.78);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = selected ? '#ffffff' : '#f4e8d1';
+      ctx.font = 'bold 14px Courier New';
+      ctx.fillText(chip.relic.name, cx + 74, cy + 44);
+
+      ctx.fillStyle = '#d6cbb8';
+      ctx.font = '11px Courier New';
+      ctx.fillText(chip.relic.summary, cx + 74, cy + 65);
+
+      ctx.fillStyle = selected ? chip.relic.accent : '#9e927d';
+      ctx.font = 'bold 11px Courier New';
+      ctx.fillText(selected ? '✓ CLICK TO UNEQUIP' : '+ CLICK TO EQUIP', cx + 74, cy + chip.h - 14);
+    }
+
+    drawStartingRelicPickerOverlay(ctx) {
+      this.buildPickerChips();
+      const slotLimit = this.getTierSlotLimit();
+      const selectedCount = this.selectedChipIds.size;
+
+      ctx.fillStyle = 'rgba(10, 8, 14, 0.84)';
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffd166';
+      ctx.font = 'bold 28px Courier New';
+      ctx.fillText('STARTING LOADOUT — EARNED POOL', LOGICAL_W * 0.5, 114);
+
+      ctx.fillStyle = '#9effd2';
+      ctx.font = 'bold 14px Courier New';
+      ctx.fillText(
+        `TIER ${this.playerTier} ALLOWANCE: PICK 0 TO ${slotLimit} RELIC${slotLimit > 1 ? 'S' : ''}   •   EQUIPPED: ${selectedCount} / ${slotLimit}`,
+        LOGICAL_W * 0.5,
+        146
+      );
+
+      const boxX = 110, boxY = 188, boxW = LOGICAL_W - 220, boxH = 246;
+      ctx.fillStyle = 'rgba(24, 19, 30, 0.72)';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = '#6e5844';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffd166';
+      ctx.font = 'bold 13px Courier New';
+      ctx.fillText(`EARNED RELICS POOL (${this.earnedRelicIds.length} UNLOCKED)`, boxX + 18, boxY + 24);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#bfb299';
+      ctx.font = '12px Courier New';
+      ctx.fillText('Leave 0 equipped for a Purist Run', boxX + boxW - 18, boxY + 24);
+      ctx.textAlign = 'left';
+
+      this.pickerChips.forEach((chip, idx) => this.drawRewardChip(ctx, chip, idx));
+
+      const cb = this.pickerConfirmBtn;
+      ctx.fillStyle = this.hoverPickerConfirm ? '#423226' : '#2c221c';
+      ctx.fillRect(cb.x, cb.y, cb.w, cb.h);
+      ctx.strokeStyle = this.hoverPickerConfirm ? '#ffd166' : '#9effd2';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cb.x, cb.y, cb.w, cb.h);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = this.hoverPickerConfirm ? '#ffd166' : '#f4e8d1';
+      ctx.font = 'bold 15px Courier New';
+      const deployLabel = selectedCount === 0
+        ? '► DEPLOY PURIST (0 RELICS) ◄'
+        : `► DEPLOY WITH ${selectedCount} RELIC${selectedCount > 1 ? 'S' : ''} ◄`;
+      ctx.fillText(deployLabel, cb.x + cb.w * 0.5, cb.y + 30);
+
+      if (selectedCount > 0) {
+        const cl = this.pickerClearBtn;
+        ctx.fillStyle = this.hoverPickerClear ? '#3b2428' : '#24191e';
+        ctx.fillRect(cl.x, cl.y, cl.w, cl.h);
+        ctx.strokeStyle = this.hoverPickerClear ? '#ff758f' : '#8c7256';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cl.x, cl.y, cl.w, cl.h);
+        ctx.fillStyle = this.hoverPickerClear ? '#ff758f' : '#d6cbb8';
+        ctx.font = 'bold 12px Courier New';
+        ctx.fillText('CLEAR ALL [ C ]', cl.x + cl.w * 0.5, cl.y + 24);
+      }
+
+      ctx.fillStyle = '#bfb299';
+      ctx.font = '12px Courier New';
+      ctx.fillText('Click or Press [ 1-4 / SPACE ] to Toggle Chips  •  [ ENTER ] to Deploy to Stage 1', LOGICAL_W * 0.5, 560);
+      ctx.textAlign = 'left';
+    }
+
+    drawRelicDraftOverlay(ctx) {
+      this.buildPickerChips();
+      const slotLimit = this.getTierSlotLimit();
+      const selectedCount = this.selectedChipIds.size;
+
+      ctx.fillStyle = 'rgba(10, 8, 14, 0.84)';
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffd166';
+      ctx.font = 'bold 28px Courier New';
+      const draftHeader = this.stageNum === 1
+        ? 'TEMPLE LOADOUT — EQUIP RELICS'
+        : (this.stageNum === 2 ? 'FACTORY LOADOUT — EQUIP RELICS' : 'FUNGAL LOADOUT — EQUIP RELICS');
+      ctx.fillText(draftHeader, LOGICAL_W * 0.5, 114);
+
+      const nextDest = this.stageNum === 1
+        ? 'Steampunk Factory'
+        : (this.stageNum === 2 ? 'Mushroom Caves' : 'Expedition Ledger');
+      ctx.fillStyle = '#9effd2';
+      ctx.font = 'bold 14px Courier New';
+      ctx.fillText(
+        `TIER ${this.playerTier} LOADOUT (${selectedCount} / ${slotLimit} EQUIPPED) FOR ${nextDest.toUpperCase()}`,
+        LOGICAL_W * 0.5,
+        146
+      );
+
+      const boxX = 110, boxY = 188, boxW = LOGICAL_W - 220, boxH = 246;
+      ctx.fillStyle = 'rgba(20, 24, 30, 0.76)';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = '#5ef6ff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#6cf7ff';
+      ctx.font = 'bold 13px Courier New';
+      ctx.fillText(`OWNED RELICS POOL (${this.earnedRelicIds.length}/${RELIC_CATALOG.length} UNLOCKED)`, boxX + 18, boxY + 24);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#bfb299';
+      ctx.font = '12px Courier New';
+      ctx.fillText(`Equip up to ${slotLimit} relic${slotLimit > 1 ? 's' : ''} from your owned pool`, boxX + boxW - 18, boxY + 24);
+      ctx.textAlign = 'left';
+
+      if (this.earnedRelicIds.length === 0) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#9e927d';
+        ctx.font = '13px Courier New';
+        ctx.fillText('No relics in your owned pool yet — deploy purist or earn relics on future runs!', LOGICAL_W * 0.5, boxY + 130);
+        ctx.textAlign = 'left';
+      }
+
+      this.pickerChips.forEach((chip, idx) => this.drawRewardChip(ctx, chip, idx));
+
+      const cb = this.pickerConfirmBtn;
+      ctx.fillStyle = this.hoverPickerConfirm ? '#423226' : '#2c221c';
+      ctx.fillRect(cb.x, cb.y, cb.w, cb.h);
+      ctx.strokeStyle = this.hoverPickerConfirm ? '#ffd166' : '#9effd2';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cb.x, cb.y, cb.w, cb.h);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = this.hoverPickerConfirm ? '#ffd166' : '#f4e8d1';
+      ctx.font = 'bold 14px Courier New';
+      const ctaLabel = this.stageNum === 1
+        ? `► ENTER STAGE 2 (${selectedCount}/${slotLimit}) ◄`
+        : (this.stageNum === 2
+          ? `► ENTER STAGE 3 (${selectedCount}/${slotLimit}) ◄`
+          : `► COMPLETE EXPEDITION (${selectedCount}/${slotLimit}) ◄`);
+      ctx.fillText(ctaLabel, cb.x + cb.w * 0.5, cb.y + 28);
+
+      if (selectedCount > 0) {
+        const cl = this.pickerClearBtn;
+        ctx.fillStyle = this.hoverPickerClear ? '#3b2428' : '#24191e';
+        ctx.fillRect(cl.x, cl.y, cl.w, cl.h);
+        ctx.strokeStyle = this.hoverPickerClear ? '#ff758f' : '#8c7256';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cl.x, cl.y, cl.w, cl.h);
+        ctx.fillStyle = this.hoverPickerClear ? '#ff758f' : '#d6cbb8';
+        ctx.font = 'bold 12px Courier New';
+        ctx.fillText('CLEAR ALL [ C ]', cl.x + cl.w * 0.5, cl.y + 24);
+      }
+
+      ctx.fillStyle = '#bfb299';
+      ctx.font = '12px Courier New';
+      ctx.fillText('Click or Press [ 1-4 / SPACE ] to Toggle Chips  •  [ ENTER ] to Confirm & Continue', LOGICAL_W * 0.5, 560);
       ctx.textAlign = 'left';
     }
 
@@ -4078,9 +5014,9 @@
       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
       const bx = (LOGICAL_W - 640) * 0.5;
-      const by = 148;
+      const by = 132;
       const bw = 640;
-      const bh = 384;
+      const bh = 414;
 
       ctx.fillStyle = '#1b151e';
       ctx.fillRect(bx, by, bw, bh);
@@ -4094,11 +5030,11 @@
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffd166';
       ctx.font = 'bold 30px Courier New';
-      ctx.fillText('EXPEDITION COMPLETE!', LOGICAL_W * 0.5, by + 54);
+      ctx.fillText('EXPEDITION COMPLETE!', LOGICAL_W * 0.5, by + 50);
 
       ctx.fillStyle = '#9effd2';
       ctx.font = 'bold 13px Courier New';
-      ctx.fillText('— RUINS • FACTORY • CAVES LEDGER —', LOGICAL_W * 0.5, by + 82);
+      ctx.fillText('— RUINS • FACTORY • CAVES LEDGER —', LOGICAL_W * 0.5, by + 76);
       ctx.textAlign = 'left';
 
       const sum = this.finalSummary || {
@@ -4106,28 +5042,30 @@
         enemiesText: `${this.enemiesDefeated} / ${this.totalEnemies}`,
         relicName: 'NONE',
         relicAccent: '#ffd166',
+        tierText: `TIER ${this.playerTier} (${this.playerExp.toLocaleString()} EXP)`,
         score: this.score
       };
 
       const rows = [
         ['CLEAR TIME', sum.timeText, '#f4e8d1'],
         ['ENEMIES DEFEATED', sum.enemiesText, '#f4e8d1'],
-        ['RELICS EQUIPPED', sum.relicName, sum.relicAccent],
+        ['ACTIVE LOADOUT', sum.relicName, sum.relicAccent],
+        ['RUN TIER / EXP', sum.tierText, '#9effd2'],
         ['TOTAL SCORE', sum.score.toLocaleString(), '#ffd166']
       ];
 
       rows.forEach(([label, val, valColor], idx) => {
-        const ry = by + 128 + idx * 42;
+        const ry = by + 118 + idx * 38;
         if (idx % 2 === 0) {
           ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
-          ctx.fillRect(bx + 32, ry - 20, bw - 64, 32);
+          ctx.fillRect(bx + 32, ry - 18, bw - 64, 30);
         }
         ctx.fillStyle = '#bfb299';
-        ctx.font = 'bold 15px Courier New';
+        ctx.font = 'bold 14px Courier New';
         ctx.fillText(label, bx + 46, ry);
 
         ctx.fillStyle = valColor;
-        ctx.font = 'bold 16px Courier New';
+        ctx.font = 'bold 15px Courier New';
         ctx.textAlign = 'right';
         ctx.fillText(val, bx + bw - 46, ry);
         ctx.textAlign = 'left';
@@ -4143,7 +5081,7 @@
       ctx.fillStyle = this.hoverNextRun ? '#ffd166' : '#f4e8d1';
       ctx.font = 'bold 14px Courier New';
       ctx.textAlign = 'center';
-      ctx.fillText('NEW GAME+ (KEEP RELICS)', nb.x + nb.w * 0.5, nb.y + 28);
+      ctx.fillText('KEEP RELICS (PICK START)', nb.x + nb.w * 0.5, nb.y + 28);
 
       const fb = this.freshRunBtn;
       ctx.fillStyle = this.hoverFreshRun ? '#3b2428' : '#24191e';
@@ -4154,11 +5092,60 @@
 
       ctx.fillStyle = this.hoverFreshRun ? '#ff758f' : '#d6cbb8';
       ctx.font = 'bold 14px Courier New';
-      ctx.fillText('FRESH RUN [ R ]', fb.x + fb.w * 0.5, fb.y + 28);
+      ctx.fillText('FRESH WIPE [ R ]', fb.x + fb.w * 0.5, fb.y + 28);
 
       ctx.fillStyle = '#9e927d';
       ctx.font = '12px Courier New';
-      ctx.fillText('Press [ ENTER ] for New Game+  •  [ R ] for Fresh Run', LOGICAL_W * 0.5, by + bh - 14);
+      ctx.fillText('Press [ ENTER ] Keep Relics (Reset EXP)  •  [ R ] Wipe All', LOGICAL_W * 0.5, by + bh - 14);
+      ctx.textAlign = 'left';
+    }
+
+    drawGameOverOverlay(ctx) {
+      ctx.fillStyle = 'rgba(10, 8, 14, 0.72)';
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+      const bx = LOGICAL_W * 0.5 - 248;
+      const by = LOGICAL_H * 0.5 - 92;
+      const bw = 496;
+      const bh = 184;
+
+      ctx.fillStyle = '#18141e';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = '#ff6b6b';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx, by, bw, bh);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ff6b6b';
+      ctx.font = 'bold 30px Courier New';
+      ctx.fillText('SPELUNKER FALLEN', LOGICAL_W * 0.5, by + 48);
+
+      ctx.fillStyle = '#bfb299';
+      ctx.font = '12px Courier New';
+      ctx.fillText(`STAGE ${this.stageNum}/3  •  EARNED POOL: ${this.earnedRelicIds.length}/${RELIC_CATALOG.length}`, LOGICAL_W * 0.5, by + 76);
+
+      const kb = this.gameOverKeepBtn;
+      ctx.fillStyle = this.hoverGameOverKeep ? '#332822' : '#221c29';
+      ctx.fillRect(kb.x, kb.y, kb.w, kb.h);
+      ctx.strokeStyle = this.hoverGameOverKeep ? '#ffd166' : '#8c7256';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(kb.x, kb.y, kb.w, kb.h);
+
+      ctx.fillStyle = this.hoverGameOverKeep ? '#ffd166' : '#f4e8d1';
+      ctx.font = 'bold 12px Courier New';
+      ctx.fillText('KEEP RELICS [ ENTER ]', kb.x + kb.w * 0.5, kb.y + 23);
+
+      const fb = this.gameOverFreshBtn;
+      ctx.fillStyle = this.hoverGameOverFresh ? '#332822' : '#221c29';
+      ctx.fillRect(fb.x, fb.y, fb.w, fb.h);
+      ctx.strokeStyle = this.hoverGameOverFresh ? '#ff758f' : '#8c7256';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(fb.x, fb.y, fb.w, fb.h);
+
+      ctx.fillStyle = this.hoverGameOverFresh ? '#ff758f' : '#d6cbb8';
+      ctx.font = 'bold 12px Courier New';
+      ctx.fillText('NEW RUN [ R ]', fb.x + fb.w * 0.5, fb.y + 23);
+
       ctx.textAlign = 'left';
     }
 
@@ -4213,13 +5200,13 @@
 
       const rows = [
         ['A / D  or  ← / →', 'Move Left / Right'],
-        ['SPACE  /  W  /  ↑', 'Jump (Hold for High Leap)'],
-        ['S / ↓ + SPACE', 'Drop Down Through Ledge'],
-        ['J  /  Z  /  LEFT CLICK', 'Blue Sword Slash (+25% Shield)'],
+        ['SPACE  /  W  /  ↑', 'Jump (1 Mid-Air Jump w/ Relic)'],
+        ['S  (or ↓ + SPACE)', 'Drop Down Through Ledge'],
+        ['J  /  Z  /  LEFT CLICK', 'Blue Sword Slash'],
         ['K  /  SHIFT  /  RIGHT CLICK', 'Lantern Power Shield (Hold)'],
         ['M', this.audio.muted ? 'Unmute Music & SFX (Muted)' : 'Mute Music & SFX (Active)'],
-        ['R', 'Fresh Restart (Stage 1, Reset Relics)'],
-        ['ESC  /  P', 'Toggle Commands & Pause']
+        ['R', 'New Game (Wipes EXP & Pool)'],
+        ['TAB  /  ESC  /  P', 'Toggle Commands & Pause']
       ];
 
       rows.forEach(([keyLabel, desc], idx) => {
@@ -4391,9 +5378,9 @@
 
     drawHUD(ctx) {
       const hasSurge = this.player.bladeSurgeTimer > 0;
-      const hasRelics = this.player.relics.size > 0;
-      const px = 20, py = 18, pw = 330;
-      const ph = 88 + (hasSurge ? 26 : 0) + (hasRelics ? 24 : 0);
+      const activeRelicList = this.player.getActiveRelicList();
+      const px = 20, py = 18, pw = 342;
+      const ph = 112 + (hasSurge ? 26 : 0) + (activeRelicList.length > 0 ? 24 : 0);
 
       ctx.fillStyle = 'rgba(20, 15, 22, 0.84)';
       ctx.fillRect(px, py, pw, ph);
@@ -4408,6 +5395,10 @@
       ctx.fillStyle = '#f4e8d1';
       ctx.font = 'bold 14px Courier New';
       ctx.fillText(`STAGE ${this.stageNum}/3`, px + 14, py + 22);
+
+      ctx.fillStyle = '#9effd2';
+      ctx.font = 'bold 12px Courier New';
+      ctx.fillText(`LIVES ×${this.lives}  T${this.playerTier}`, px + 114, py + 22);
 
       ctx.fillStyle = '#d9bfa0';
       ctx.font = 'bold 13px Courier New';
@@ -4443,7 +5434,29 @@
         '#6e5d4f'
       );
 
-      let nextY = py + 89;
+      const prog = this.getTierProgress();
+      ctx.fillStyle = '#9effd2';
+      ctx.font = 'bold 10px Courier New';
+      ctx.fillText(`EXP (${this.getTierSlotLimit()} RELIC SLOT${this.getTierSlotLimit() > 1 ? 'S' : ''})`, px + 14, py + 89);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#d6cbb8';
+      ctx.fillText(
+        prog.next ? `${prog.current.toLocaleString()} / ${prog.next.toLocaleString()}` : `${prog.current.toLocaleString()} (MAX)`,
+        px + pw - 14,
+        py + 89
+      );
+      ctx.textAlign = 'left';
+
+      this.drawContinuousBar(
+        ctx,
+        px + 14, py + 93, pw - 28, 8,
+        prog.ratio,
+        prog.ratio,
+        '#9effd2', '#25b874', '#52463a'
+      );
+
+      let nextY = py + 114;
 
       if (hasSurge) {
         const surgeRatio = this.player.bladeSurgeTimer / this.player.bladeSurgeMax;
@@ -4465,25 +5478,23 @@
         nextY += 26;
       }
 
-      if (hasRelics) {
-        let bx = px + 14;
+      if (activeRelicList.length > 0) {
         ctx.font = 'bold 10px Courier New';
-        RELIC_CATALOG.forEach((r) => {
-          if (!this.player.relics.has(r.id)) return;
-          const label = r.id === 'arc' ? 'ARC' : r.id === 'mirror' ? 'MIRROR' : 'STONE HP';
-          const badgeW = Math.round(ctx.measureText(label).width + 12);
+        let badgeX = px + 14;
+        activeRelicList.forEach((rel) => {
+          const label = rel.shortName;
+          const badgeW = Math.round(ctx.measureText(label).width + 10);
           ctx.fillStyle = '#261e29';
-          ctx.fillRect(bx, nextY - 4, badgeW, 15);
-          ctx.strokeStyle = r.accent;
+          ctx.fillRect(badgeX, nextY - 4, badgeW, 15);
+          ctx.strokeStyle = rel.accent;
           ctx.lineWidth = 1;
-          ctx.strokeRect(bx, nextY - 4, badgeW, 15);
-          ctx.fillStyle = r.accent;
-          ctx.fillText(label, bx + 6, nextY + 7);
-          bx += badgeW + 6;
+          ctx.strokeRect(badgeX, nextY - 4, badgeW, 15);
+          ctx.fillStyle = rel.accent;
+          ctx.fillText(label, badgeX + 5, nextY + 7);
+          badgeX += badgeW + 6;
         });
       }
 
-      // Stage Entry Title Banner
       if (this.stageBannerTimer > 0 && this.mode === 'PLAYING') {
         const alpha = Math.min(1, this.stageBannerTimer / 0.6);
         ctx.save();
@@ -4510,8 +5521,8 @@
         ctx.font = 'bold 15px Courier New';
         ctx.textAlign = 'center';
         const chestPrompt = this.stageNum === 1
-          ? 'CLAIM THE TEMPLE RELIC'
-          : (this.stageNum === 2 ? 'CLAIM THE FACTORY RELIC' : 'CLAIM THE FUNGAL RELIC');
+          ? 'OPEN THE TEMPLE CHEST'
+          : (this.stageNum === 2 ? 'OPEN THE FACTORY CHEST' : 'OPEN THE FUNGAL CHEST');
         ctx.fillText(chestPrompt, cx, cy);
         ctx.textAlign = 'left';
       }
@@ -4553,27 +5564,16 @@
 
       this.drawCommandsModal(ctx);
 
-      if (this.mode === 'RELIC_DRAFT') {
+      if (this.mode === 'RELIC_EARN') {
+        this.drawRelicEarnOverlay(ctx);
+      } else if (this.mode === 'STARTING_RELIC_PICKER') {
+        this.drawStartingRelicPickerOverlay(ctx);
+      } else if (this.mode === 'RELIC_DRAFT') {
         this.drawRelicDraftOverlay(ctx);
       } else if (this.mode === 'VICTORY') {
         this.drawVictorySummaryOverlay(ctx);
       } else if (this.mode === 'GAMEOVER') {
-        ctx.fillStyle = 'rgba(10, 8, 14, 0.72)';
-        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-        ctx.fillStyle = '#1b1624';
-        ctx.fillRect(LOGICAL_W * 0.5 - 270, LOGICAL_H * 0.5 - 95, 540, 190);
-        ctx.strokeStyle = '#ff6b6b';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(LOGICAL_W * 0.5 - 270, LOGICAL_H * 0.5 - 95, 540, 190);
-
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#ff6b6b';
-        ctx.font = 'bold 34px Courier New';
-        ctx.fillText('SPELUNKER FALLEN', LOGICAL_W * 0.5, LOGICAL_H * 0.5 - 22);
-        ctx.fillStyle = '#f2e8d5';
-        ctx.font = '18px Courier New';
-        ctx.fillText('Press [ R ] to Play Again', LOGICAL_W * 0.5, LOGICAL_H * 0.5 + 34);
-        ctx.textAlign = 'left';
+        this.drawGameOverOverlay(ctx);
       }
     }
 
