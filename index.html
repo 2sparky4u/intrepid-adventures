@@ -182,6 +182,8 @@
       <button type="button" class="touch-top-btn" data-stage="1">LVL 1</button>
       <button type="button" class="touch-top-btn" data-stage="2">LVL 2</button>
       <button type="button" class="touch-top-btn" data-stage="3">LVL 3</button>
+      <button type="button" class="touch-top-btn" data-stage="4">LVL 4</button>
+      <button type="button" class="touch-top-btn" data-stage="5">LVL 5</button>
     </div>
     <button type="button" id="gameover-retry-btn">PLAY AGAIN</button>
     <div class="touch-cluster touch-left">
@@ -204,6 +206,8 @@
 
 <script src="./stage2.js"></script>
 <script src="./stage3.js"></script>
+<script src="./stage4.js"></script>
+<script src="./stage5.js"></script>
 <script>
 (() => {
   'use strict';
@@ -270,6 +274,19 @@
         'per ground or ledge touch',
         'to reach high routes.'
       ]
+    },
+    {
+      id: 'sun_fang',
+      name: 'SUNLIT FANG',
+      shortName: 'SUN FANG',
+      tag: 'PRECISION',
+      accent: '#ffb703',
+      summary: '30% crit chance (2x DMG)',
+      lines: [
+        '30% chance on strikes to',
+        'land a critical hit for',
+        '2x damage and gold sparks.'
+      ]
     }
   ];
 
@@ -302,7 +319,27 @@
         cavesForeground: './Mushroom Caves/caves_foreground.png',
         cavesProps: './Mushroom Caves/caves_props_sheet.png',
         myconidStalkerSheet: './Mushroom Caves/characters/myconid_stalker_movements_1.png',
-        myconidStalkerOverdriveSheet: './Mushroom Caves/characters/myconid_stalker_movements_2.png'
+        myconidStalkerOverdriveSheet: './Mushroom Caves/characters/myconid_stalker_movements_2.png',
+
+        forestSky: './Enchanted Forest/enchanted_forest_sky_1.jpg',
+        forestSilhouette: './Enchanted Forest/enchanted_forest_silhouette_2.png',
+        forestMidground: './Enchanted Forest/enchanted_forest_midground_3.png',
+        forestPlatforms: './Enchanted Forest/enchanted_forest_platforms_4.png',
+        forestForeground: './Enchanted Forest/enchanted_forest_foreground_5.png',
+        forestProps: './Enchanted Forest/enchanted_forest_props_6.png',
+        groveGuardianSheet: './Enchanted Forest/characters/grove_guardian_movements.png',
+        groveGuardianDeath: './Enchanted Forest/characters/grove_guardian_death.png',
+
+        underwaterSky: './Underwater Ruins/underwater_ruins_sky_1.jpg',
+        underwaterSilhouette: './Underwater Ruins/underwater_ruins_silhouette_2.png',
+        underwaterMidground: './Underwater Ruins/underwater_ruins_midground_3.png',
+        underwaterPlatforms: './Underwater Ruins/underwater_ruins_platforms_4.png',
+        underwaterForeground: './Underwater Ruins/underwater_ruins_foreground_5.png',
+        underwaterProps: './Underwater Ruins/characters/underwater_ruins_props_6.png',
+        underwaterCave: './Underwater Ruins/underwater_ruins_cave.png',
+        wreckWardenSheet: './Underwater Ruins/characters/wreck_warden_movements.webp',
+        wreckWardenAltSheet: './Underwater Ruins/characters/Wreck_Warden_Death_2.png',
+        wreckWardenDeath: './Underwater Ruins/characters/Wreck_Warden_Death.png'
       };
       this.images = {};
       this.status = {};
@@ -2473,8 +2510,16 @@
       return { x: this.x - this.w * 0.5, y: this.y - this.h, w: this.w, h: this.h };
     }
 
-    getSwordDamage() {
-      return this.bladeSurgeTimer > 0 ? 2 : 1;
+    getSwordDamage(game = null, hitX = this.x + this.facing * 36, hitY = this.y - 36) {
+      const baseDmg = this.bladeSurgeTimer > 0 ? 2 : 1;
+      if (this.hasRelic('sun_fang') && Math.random() < 0.30) {
+        if (game) {
+          game.spawnParticles(hitX, hitY, '#ffb703', 14);
+          game.spawnFloatingText(hitX, hitY - 18, 'CRIT!', '#ffb703');
+        }
+        return baseDmg * 2;
+      }
+      return baseDmg;
     }
 
     getAttackBox() {
@@ -2680,6 +2725,29 @@
       this.y += this.vy * dt;
       this.onGround = false;
       this.standingPlatform = null;
+      if (level && Array.isArray(level.groundSegments) && this.vy >= 0) {
+        for (const seg of level.groundSegments) {
+          if (this.x >= seg.x && this.x <= seg.x + seg.w) {
+            if (prevY <= seg.y + 18 && this.y >= seg.y) {
+              this.y = seg.y;
+              this.vy = 0;
+              this.onGround = true;
+              this.standingPlatform = { y: seg.y, isGround: true };
+              this.airJumpsLeft = this.getMaxAirJumps();
+            }
+            break;
+          }
+        }
+      } else if (level && typeof level.getGroundYAt === 'function' && this.vy >= 0) {
+        const gy = level.getGroundYAt(this.x);
+        if (prevY <= gy + 18 && this.y >= gy) {
+          this.y = gy;
+          this.vy = 0;
+          this.onGround = true;
+          this.standingPlatform = { y: gy, isGround: true };
+          this.airJumpsLeft = this.getMaxAirJumps();
+        }
+      }
 
       if (this.vy >= 0) {
         for (const p of level.platforms) {
@@ -2703,10 +2771,10 @@
 
       const atkBox = this.getAttackBox();
       if (atkBox) {
-        const dmg = this.getSwordDamage();
         level.crawlers.forEach((c, idx) => {
           if (!c.dead && !this.attackHitIds.has(`crawler_${idx}`) && rectsOverlap(atkBox, c.getBounds())) {
             this.attackHitIds.add(`crawler_${idx}`);
+            const dmg = this.getSwordDamage(game, c.x, c.y - 20);
             c.takeDamage(dmg, this.facing, game);
           }
         });
@@ -2714,6 +2782,7 @@
         level.wisps.forEach((w, idx) => {
           if (!w.dead && !this.attackHitIds.has(`wisp_${idx}`) && rectsOverlap(atkBox, w.getBounds())) {
             this.attackHitIds.add(`wisp_${idx}`);
+            const dmg = this.getSwordDamage(game, w.x, w.y);
             w.takeDamage(dmg, this.facing, game);
           }
         });
@@ -2839,9 +2908,9 @@
       ctx.restore();
     }
 
-    draw(ctx, cameraX, time) {
+    draw(ctx, cameraX, time, cameraY = 0) {
       const sx = this.x - cameraX;
-      const sy = this.y;
+      const sy = this.y - cameraY;
 
       if (this.invulnTimer > 0 && !this.shieldActive && Math.floor(this.invulnTimer * 18) % 2 === 0) return;
 
@@ -3180,7 +3249,7 @@
       const atkBox = player.getAttackBox();
       if (atkBox && !player.attackHitIds.has('boss') && rectsOverlap(atkBox, this.getBounds())) {
         player.attackHitIds.add('boss');
-        const dmg = player.getSwordDamage();
+        const dmg = player.getSwordDamage(game, this.x, this.y - 70);
         this.takeDamage(dmg, game);
         if (dmg > 1) {
           game.spawnFloatingText(this.x, this.y - 110, `-${dmg}`, '#ffd166');
@@ -3326,6 +3395,7 @@
       this.boss = new StoneSentinel(assets, this.audio);
 
       this.cameraX = 0;
+      this.cameraY = 0;
       this.time = 0;
       this.runTime = 0;
       this.enemiesDefeated = 0;
@@ -3358,8 +3428,10 @@
       this.cmdBtn = { x: LOGICAL_W - 136, y: 18, w: 116, h: 36 };
       this.startBtn = { x: (LOGICAL_W - 310) * 0.5, y: 362, w: 310, h: 44 };
       this.continueBtn = { x: (LOGICAL_W - 310) * 0.5, y: 414, w: 310, h: 42 };
-      this.stage2Btn = { x: LOGICAL_W * 0.5 - 265, y: 472, w: 255, h: 36 };
-      this.stage3Btn = { x: LOGICAL_W * 0.5 + 10, y: 472, w: 255, h: 36 };
+      this.stage2Btn = { x: LOGICAL_W * 0.5 - 395, y: 472, w: 250, h: 36 };
+      this.stage3Btn = { x: LOGICAL_W * 0.5 - 125, y: 472, w: 250, h: 36 };
+      this.stage4Btn = { x: LOGICAL_W * 0.5 + 85, y: 472, w: 195, h: 36 };
+      this.stage5Btn = { x: LOGICAL_W * 0.5 + 290, y: 472, w: 195, h: 36 };
       this.modalBox = { x: (LOGICAL_W - 580) * 0.5, y: (LOGICAL_H - 436) * 0.5, w: 580, h: 436 };
       this.resumeBtn = {
         x: (LOGICAL_W - 230) * 0.5,
@@ -3381,6 +3453,9 @@
       this.hoverContinue = false;
       this.hoverStage2 = false;
       this.hoverStage3 = false;
+      this.hoverStage4 = false;
+      this.hoverStage5 = false;
+      this.hoverStage4 = false;
       this.hoverResume = false;
       this.hoverNextRun = false;
       this.hoverFreshRun = false;
@@ -3398,8 +3473,10 @@
       this.startBtn = { x: (LOGICAL_W - 310) * 0.5, y: 362, w: 310, h: 44 };
       this.continueBtn = { x: (LOGICAL_W - 310) * 0.5, y: 414, w: 310, h: 42 };
       const stagesY = hasEarned ? 468 : 420;
-      this.stage2Btn = { x: LOGICAL_W * 0.5 - 265, y: stagesY, w: 255, h: 36 };
-      this.stage3Btn = { x: LOGICAL_W * 0.5 + 10, y: stagesY, w: 255, h: 36 };
+      this.stage2Btn = { x: LOGICAL_W * 0.5 - 490, y: stagesY, w: 230, h: 36 };
+      this.stage3Btn = { x: LOGICAL_W * 0.5 - 245, y: stagesY, w: 230, h: 36 };
+      this.stage4Btn = { x: LOGICAL_W * 0.5, y: stagesY, w: 230, h: 36 };
+      this.stage5Btn = { x: LOGICAL_W * 0.5 + 245, y: stagesY, w: 245, h: 36 };
     }
 
     computeTierForExp(exp) {
@@ -3512,10 +3589,14 @@
       }
 
       this.earnChips = [];
-      const chipW = 244;
+      const count = unowned.length;
+      const maxRowW = 1020;
+      const gap = count >= 5 ? 14 : 22;
+      const chipW = count > 0
+        ? Math.min(244, Math.floor((maxRowW - Math.max(0, count - 1) * gap) / count))
+        : 244;
       const chipH = 144;
-      const gap = 22;
-      const totalW = unowned.length * chipW + Math.max(0, unowned.length - 1) * gap;
+      const totalW = count * chipW + Math.max(0, count - 1) * gap;
       const startX = Math.round((LOGICAL_W - totalW) * 0.5);
       const rowY = 268;
 
@@ -3568,15 +3649,19 @@
 
       this.pickerChips = [];
       const earnedList = RELIC_CATALOG.filter((r) => ownedSet.has(r.id));
-      const visiblePerRow = 4;
+      const visiblePerRow = 5;
       const maxScroll = Math.max(0, earnedList.length - visiblePerRow);
       this.earnedScroll = Math.max(0, Math.min(maxScroll, this.earnedScroll));
 
       const shown = earnedList.slice(this.earnedScroll, this.earnedScroll + visiblePerRow);
-      const chipW = 244;
+      const count = shown.length;
+      const maxRowW = 1020;
+      const gap = count >= 5 ? 14 : 22;
+      const chipW = count > 0
+        ? Math.min(244, Math.floor((maxRowW - Math.max(0, count - 1) * gap) / count))
+        : 244;
       const chipH = 144;
-      const gap = 22;
-      const totalW = shown.length * chipW + Math.max(0, shown.length - 1) * gap;
+      const totalW = count * chipW + Math.max(0, count - 1) * gap;
       const startX = Math.round((LOGICAL_W - totalW) * 0.5);
       const rowY = 268;
 
@@ -3726,6 +3811,23 @@
         return;
       }
 
+      if (this.stageNum === 3 && window.Stage4) {
+        this.loadStage(4, false, true);
+        this.audio.resetMusic();
+        this.mode = 'PLAYING';
+        this.spawnParticles(this.player.x, this.player.y - 34, bannerAccent, 28);
+        this.spawnFloatingText(this.player.x, this.player.y - 74, bannerText, bannerAccent);
+        return;
+      }
+      if (this.stageNum === 4 && window.Stage5) {
+        this.loadStage(5, false, true);
+        this.audio.resetMusic();
+        this.mode = 'PLAYING';
+        this.spawnParticles(this.player.x, this.player.y - 34, bannerAccent, 28);
+        this.spawnFloatingText(this.player.x, this.player.y - 74, bannerText, bannerAccent);
+        return;
+      }
+
       this.spawnParticles(this.level.chest.x + 34, this.level.chest.y + 10, bannerAccent, 34);
       const timeBonus = Math.max(0, Math.round((720 - this.runTime) * 10));
       const hpBonus = this.player.hp * 50;
@@ -3762,7 +3864,13 @@
     loadStage(stageNumber, resetPlayerFull = false, keepRelics = true) {
       this.stageNum = stageNumber;
       this.prevBossDefeated = false;
-      if (stageNumber === 3 && window.Stage3) {
+      if (stageNumber === 5 && window.Stage5) {
+        this.level = new window.Stage5.UnderwaterTrenchLevel(this.assets, this.audio, this.chestSprites);
+        this.boss = new window.Stage5.WreckWardenBoss(this.assets, this.audio, SpriteAnimator);
+      } else if (stageNumber === 4 && window.Stage4) {
+        this.level = new window.Stage4.EnchantedForestLevel(this.assets, this.audio, this.chestSprites);
+        this.boss = new window.Stage4.GroveGuardianBoss(this.assets, this.audio, SpriteAnimator);
+      } else if (stageNumber === 3 && window.Stage3) {
         this.level = new window.Stage3.MushroomCavesLevel(this.assets, this.audio, this.chestSprites);
         this.boss = new window.Stage3.MyconidStalker(this.assets, this.audio, SpriteAnimator);
       } else if (stageNumber === 2 && window.Stage2) {
@@ -3778,6 +3886,18 @@
         this.player.reset(keepRelics);
       } else {
         this.player.prepareNextStage();
+      }
+      this.player.maxOxygen = 100;
+      this.player.oxygen = 100;
+      if (typeof this.level.startX === 'number') this.player.x = this.level.startX;
+      if (typeof this.level.getGroundYAt === 'function') {
+        const floorY = this.level.getGroundYAt(this.player.x);
+        this.player.y = floorY;
+        this.player.vy = 0;
+        this.player.onGround = true;
+        this.player.standingPlatform = { y: floorY, isGround: true };
+      } else if (typeof this.level.startY === 'number') {
+        this.player.y = this.level.startY;
       }
 
       this.totalEnemies += this.level.crawlers.length + this.level.wisps.length;
@@ -3842,6 +3962,8 @@
         this.hoverContinue = this.mode === 'TITLE' && !this.paused && hasEarned && this.pointInRect(pt, this.continueBtn);
         this.hoverStage2 = this.mode === 'TITLE' && !this.paused && this.pointInRect(pt, this.stage2Btn);
         this.hoverStage3 = this.mode === 'TITLE' && !this.paused && this.pointInRect(pt, this.stage3Btn);
+        this.hoverStage4 = this.mode === 'TITLE' && !this.paused && this.pointInRect(pt, this.stage4Btn);
+        this.hoverStage5 = this.mode === 'TITLE' && !this.paused && this.pointInRect(pt, this.stage5Btn);
         this.hoverResume = this.paused && this.pointInRect(pt, this.resumeBtn);
         this.hoverNextRun = this.mode === 'VICTORY' && this.pointInRect(pt, this.nextRunBtn);
         this.hoverFreshRun = this.mode === 'VICTORY' && this.pointInRect(pt, this.freshRunBtn);
@@ -3881,6 +4003,8 @@
           this.hoverContinue ||
           this.hoverStage2 ||
           this.hoverStage3 ||
+          this.hoverStage4 ||
+          this.hoverStage5 ||
           this.hoverResume ||
           hoveringChip ||
           this.hoverEarnConfirm ||
@@ -4000,6 +4124,14 @@
           }
           if (this.pointInRect(pt, this.stage3Btn)) {
             this.beginExpedition(false, 3, true);
+            return;
+          }
+          if (this.pointInRect(pt, this.stage4Btn)) {
+            this.beginExpedition(false, 4, true);
+            return;
+          }
+          if (this.pointInRect(pt, this.stage5Btn)) {
+            this.beginExpedition(false, 5, true);
             return;
           }
           return;
@@ -4149,6 +4281,8 @@
             if (this.earnChips[2]) this.selectEarnCandidate(this.earnChips[2].relic.id);
           } else if (this.input.wasPressed('Digit4', 'Numpad4')) {
             if (this.earnChips[3]) this.selectEarnCandidate(this.earnChips[3].relic.id);
+          } else if (this.input.wasPressed('Digit5', 'Numpad5')) {
+            if (this.earnChips[4]) this.selectEarnCandidate(this.earnChips[4].relic.id);
           }
         }
 
@@ -4181,6 +4315,8 @@
             if (this.pickerChips[2]) this.toggleChipSelection(this.pickerChips[2].relic.id);
           } else if (this.input.wasPressed('Digit4', 'Numpad4')) {
             if (this.pickerChips[3]) this.toggleChipSelection(this.pickerChips[3].relic.id);
+          } else if (this.input.wasPressed('Digit5', 'Numpad5')) {
+            if (this.pickerChips[4]) this.toggleChipSelection(this.pickerChips[4].relic.id);
           }
         }
 
@@ -4245,6 +4381,16 @@
         }
         if (!this.paused && this.input.wasPressed('Digit3', 'Numpad3')) {
           this.beginExpedition(false, 3, true);
+          this.input.endFrame();
+          return;
+        }
+        if (!this.paused && this.input.wasPressed('Digit4', 'Numpad4')) {
+          this.beginExpedition(false, 4, true);
+          this.input.endFrame();
+          return;
+        }
+        if (!this.paused && this.input.wasPressed('Digit5', 'Numpad5')) {
+          this.beginExpedition(false, 5, true);
           this.input.endFrame();
           return;
         }
@@ -4356,7 +4502,8 @@
         orb.x += orb.vx * dt;
         orb.y += orb.vy * dt;
         orb.life -= dt;
-        if (orb.life <= 0 || orb.y >= GROUND_Y) {
+        const orbFloorY = (this.stageNum === 5 && this.level && this.level.seabedY) ? this.level.seabedY : GROUND_Y;
+        if (orb.life <= 0 || orb.y >= orbFloorY) {
           this.wispOrbs.splice(i, 1);
           continue;
         }
@@ -4404,6 +4551,41 @@
       }
 
       if (this.mode === 'PLAYING') {
+        if (this.stageNum === 5) {
+          if (typeof this.player.maxOxygen !== 'number') this.player.maxOxygen = 100;
+          if (typeof this.player.oxygen !== 'number') this.player.oxygen = this.player.maxOxygen;
+          const drainRate = (this.level.arenaCleared) ? 0.8 : 3.4;
+          this.player.oxygen = Math.max(0, this.player.oxygen - drainRate * dt);
+          if (this.player.oxygen <= 0 && this.player.invulnTimer <= 0) {
+            this.player.takeDamage(1, -this.player.facing, this, 'hazard');
+            this.player.oxygen = 25;
+            this.spawnFloatingText(this.player.x, this.player.y - 74, 'OUT OF AIR!', '#90e0ef');
+          }
+          // Abyss gap fall -> lose 1 life and respawn at stage entrance floor
+          const abyssLimit = (this.level.seabedY || 1040) + 28;
+          if (this.player.y > abyssLimit) {
+            if (this.lives > 1) {
+              this.lives--;
+              this.audio.lifeLost();
+              this.addShake(10, 0.25);
+              const spawnX = typeof this.level.startX === 'number' ? this.level.startX : 160;
+              const spawnY = typeof this.level.getGroundYAt === 'function' ? this.level.getGroundYAt(spawnX) : 1040;
+              this.player.x = spawnX;
+              this.player.y = spawnY;
+              this.player.vx = 0;
+              this.player.vy = 0;
+              this.player.onGround = true;
+              this.player.standingPlatform = { y: spawnY, isGround: true };
+              this.player.invulnTimer = 1.4;
+              this.player.hp = Math.max(this.player.hp, 4);
+              this.spawnFloatingText(spawnX, spawnY - 76, `ABYSS FALL! (${this.lives} LIVES)`, '#ff758f');
+            } else {
+              this.lives = 0;
+              this.mode = 'GAMEOVER';
+              this.audio.setMusicActive(false);
+            }
+          }
+        }
         this.player.update(dt, this.input, this.level, this);
         this.level.updateHazardsAndEnemies(dt, this.player, this);
         this.boss.update(dt, this.player, this.level, this);
@@ -4450,6 +4632,10 @@
         ? Math.max(this.level.arenaStartX - 60, Math.min(this.level.width - LOGICAL_W, this.player.x - LOGICAL_W * 0.38))
         : Math.max(0, Math.min(this.level.width - LOGICAL_W, this.player.x - LOGICAL_W * 0.36));
       this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 8.5);
+      const maxCamY = Math.max(0, (this.level.height || LOGICAL_H) - LOGICAL_H);
+
+      const targetCamY = Math.max(0, Math.min(maxCamY, this.player.y - LOGICAL_H * 0.56));
+      this.cameraY += (targetCamY - this.cameraY) * Math.min(1, dt * 8.5);
       this.input.endFrame();
     }
 
@@ -4497,7 +4683,7 @@
 
       ctx.fillStyle = '#d9bfa0';
       ctx.font = 'bold 13px Courier New';
-      ctx.fillText('— THREE-STAGE EXPEDITION: RUINS • FACTORY • CAVES —', LOGICAL_W * 0.5, by + 38);
+      ctx.fillText('— FOUR-STAGE EXPEDITION: RUINS • FACTORY • CAVES • FOREST —', LOGICAL_W * 0.5, by + 38);
 
       ctx.font = 'bold 54px Courier New';
       ctx.fillStyle = '#140f16';
@@ -4585,11 +4771,35 @@
       ctx.font = 'bold 12px Courier New';
       ctx.fillText('[ 3 ] MUSHROOM CAVES', s3.x + s3.w * 0.5, s3.y + 23);
 
+      const s4 = this.stage4Btn;
+      const h4 = this.hoverStage4 && !this.paused;
+      ctx.fillStyle = h4 ? '#362a18' : 'rgba(26, 21, 16, 0.9)';
+      ctx.fillRect(s4.x, s4.y, s4.w, s4.h);
+      ctx.strokeStyle = h4 ? '#ffb703' : '#9effd2';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(s4.x, s4.y, s4.w, s4.h);
+
+      ctx.fillStyle = h4 ? '#ffb703' : '#b7e4c7';
+      ctx.font = 'bold 12px Courier New';
+      ctx.fillText('[ 4 ] ENCHANTED FOREST', s4.x + s4.w * 0.5, s4.y + 23);
+
+      const s5 = this.stage5Btn;
+      const h5 = this.hoverStage5 && !this.paused;
+      ctx.fillStyle = h5 ? '#16384f' : 'rgba(12, 24, 36, 0.92)';
+      ctx.fillRect(s5.x, s5.y, s5.w, s5.h);
+      ctx.strokeStyle = h5 ? '#90e0ef' : '#48cae4';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(s5.x, s5.y, s5.w, s5.h);
+
+      ctx.fillStyle = h5 ? '#caf0f8' : '#90e0ef';
+      ctx.font = 'bold 12px Courier New';
+      ctx.fillText('[ 5 ] UNDERWATER TRENCH', s5.x + s5.w * 0.5, s5.y + 23);
+
       const pulse = 0.65 + Math.sin(this.time * 4.5) * 0.35;
       ctx.fillStyle = `rgba(244, 232, 209, ${pulse})`;
       ctx.font = 'bold 13px Courier New';
       const audioHint = this.audio.muted ? 'Audio Muted [M]' : '16-Bit Soundtrack Enabled [M: Mute]';
-      ctx.fillText(`[ ENTER ] New Game  •  [ 2 ] Stage 2  •  [ 3 ] Stage 3  •  ${audioHint}`, LOGICAL_W * 0.5, s2.y + 58);
+      ctx.fillText(`[ ENTER ] New Game  •  [ 2 ] Stage 2  •  [ 3 ] Stage 3  •  [ 4 ] Stage 4  •  ${audioHint}`, LOGICAL_W * 0.5, LOGICAL_H - 22);
 
       ctx.textAlign = 'left';
     }
@@ -4604,7 +4814,9 @@
             ? 'rgba(158, 255, 210, 0.40)'
             : id === 'heart'
               ? 'rgba(255, 117, 143, 0.42)'
-              : 'rgba(191, 178, 153, 0.22)';
+              : id === 'sun_fang'
+                ? 'rgba(255, 183, 3, 0.46)'
+                : 'rgba(191, 178, 153, 0.22)';
 
       const glow = ctx.createRadialGradient(cx, cy, 3 * scale, cx, cy, pulse);
       glow.addColorStop(0, glowColor);
@@ -4681,6 +4893,25 @@
         ctx.fillRect(-3, -6, 6, 12);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(-10, -8, 3, 3);
+      } else if (id === 'sun_fang') {
+        ctx.fillStyle = '#241b15';
+        ctx.fillRect(-10, -18, 20, 12);
+        ctx.fillRect(-8, -6, 16, 10);
+        ctx.fillRect(-5, 4, 10, 10);
+        ctx.fillRect(-2, 14, 4, 6);
+
+        ctx.fillStyle = '#fb8500';
+        ctx.fillRect(-8, -16, 16, 10);
+        ctx.fillRect(-6, -6, 12, 10);
+        ctx.fillRect(-3, 4, 6, 9);
+
+        ctx.fillStyle = '#ffb703';
+        ctx.fillRect(-6, -15, 12, 9);
+        ctx.fillRect(-4, -6, 8, 9);
+        ctx.fillRect(-2, 3, 4, 8);
+
+        ctx.fillStyle = '#fff3b0';
+        ctx.fillRect(-3, -13, 4, 14);
       } else {
         ctx.strokeStyle = '#8c7256';
         ctx.lineWidth = 2;
@@ -4705,34 +4936,43 @@
       ctx.lineWidth = chosen ? 3 : 2;
       ctx.strokeRect(cx, cy, chip.w, chip.h);
 
+      const compact = chip.w < 215;
       if (chosen) {
+        const badgeW = compact ? 62 : 70;
         ctx.fillStyle = '#ffd166';
-        ctx.fillRect(cx + chip.w - 78, cy + 7, 70, 16);
+        ctx.fillRect(cx + chip.w - badgeW - 6, cy + 7, badgeW, 16);
         ctx.fillStyle = '#141017';
-        ctx.font = 'bold 10px Courier New';
+        ctx.font = 'bold 9px Courier New';
         ctx.textAlign = 'center';
-        ctx.fillText('SELECTED', cx + chip.w - 43, cy + 18);
+        ctx.fillText('SELECTED', cx + chip.w - badgeW * 0.5 - 6, cy + 18);
       } else {
         ctx.fillStyle = '#8c7256';
-        ctx.font = 'bold 10px Courier New';
+        ctx.font = 'bold 9px Courier New';
         ctx.textAlign = 'right';
-        ctx.fillText(`[${chipIdx + 1}] ${chip.relic.tag}`, cx + chip.w - 10, cy + 18);
+        ctx.fillText(`[${chipIdx + 1}] ${chip.relic.tag}`, cx + chip.w - 8, cy + 18);
       }
 
-      this.drawRelicEmblem(ctx, chip.relic.id, cx + 38, cy + chip.h * 0.5 + 2, this.time, 0.78);
+      const embX = compact ? cx + 28 : cx + 38;
+      const embScale = compact ? 0.65 : 0.78;
+      const textX = compact ? cx + 56 : cx + 74;
+      this.drawRelicEmblem(ctx, chip.relic.id, embX, cy + chip.h * 0.5 + 2, this.time, embScale);
 
       ctx.textAlign = 'left';
       ctx.fillStyle = chosen ? '#ffffff' : '#f4e8d1';
-      ctx.font = 'bold 14px Courier New';
-      ctx.fillText(chip.relic.name, cx + 74, cy + 44);
+      ctx.font = compact ? 'bold 12px Courier New' : 'bold 14px Courier New';
+      ctx.fillText(chip.relic.name, textX, cy + 44);
 
       ctx.fillStyle = '#d6cbb8';
-      ctx.font = '11px Courier New';
-      ctx.fillText(chip.relic.summary, cx + 74, cy + 65);
+      ctx.font = compact ? '10px Courier New' : '11px Courier New';
+      const maxSummaryChars = compact ? 20 : 28;
+      const sumText = chip.relic.summary.length > maxSummaryChars
+        ? chip.relic.summary.slice(0, maxSummaryChars - 1) + '…'
+        : chip.relic.summary;
+      ctx.fillText(sumText, textX, cy + 65);
 
       ctx.fillStyle = chosen ? '#ffd166' : '#9e927d';
-      ctx.font = 'bold 11px Courier New';
-      ctx.fillText(chosen ? '✓ CLAIM TO POOL' : 'CLICK TO SELECT', cx + 74, cy + chip.h - 14);
+      ctx.font = compact ? 'bold 10px Courier New' : 'bold 11px Courier New';
+      ctx.fillText(chosen ? '✓ CLAIM TO POOL' : 'CLICK TO SELECT', textX, cy + chip.h - 14);
     }
 
     drawRelicEarnOverlay(ctx) {
@@ -4796,7 +5036,7 @@
 
       ctx.fillStyle = '#bfb299';
       ctx.font = '12px Courier New';
-      ctx.fillText('Click or Press [ 1-4 / ← → ] to Choose  •  [ ENTER ] to Add to Owned Pool', LOGICAL_W * 0.5, 560);
+      ctx.fillText('Click or Press [ 1-5 / ← → ] to Choose  •  [ ENTER ] to Add to Owned Pool', LOGICAL_W * 0.5, 560);
       ctx.textAlign = 'left';
     }
 
@@ -4815,34 +5055,43 @@
       ctx.lineWidth = selected ? 3 : 2;
       ctx.strokeRect(cx, cy, chip.w, chip.h);
 
+      const compact = chip.w < 215;
       if (selected) {
+        const badgeW = compact ? 62 : 68;
         ctx.fillStyle = chip.relic.accent;
-        ctx.fillRect(cx + chip.w - 76, cy + 7, 68, 16);
+        ctx.fillRect(cx + chip.w - badgeW - 6, cy + 7, badgeW, 16);
         ctx.fillStyle = '#141017';
-        ctx.font = 'bold 10px Courier New';
+        ctx.font = 'bold 9px Courier New';
         ctx.textAlign = 'center';
-        ctx.fillText('EQUIPPED', cx + chip.w - 42, cy + 18);
+        ctx.fillText('EQUIPPED', cx + chip.w - badgeW * 0.5 - 6, cy + 18);
       } else {
         ctx.fillStyle = '#8c7256';
-        ctx.font = 'bold 10px Courier New';
+        ctx.font = 'bold 9px Courier New';
         ctx.textAlign = 'right';
-        ctx.fillText(`[${chipIdx + 1}] ${chip.relic.tag}`, cx + chip.w - 10, cy + 18);
+        ctx.fillText(`[${chipIdx + 1}] ${chip.relic.tag}`, cx + chip.w - 8, cy + 18);
       }
 
-      this.drawRelicEmblem(ctx, chip.relic.id, cx + 38, cy + chip.h * 0.5 + 2, this.time, 0.78);
+      const embX = compact ? cx + 28 : cx + 38;
+      const embScale = compact ? 0.65 : 0.78;
+      const textX = compact ? cx + 56 : cx + 74;
+      this.drawRelicEmblem(ctx, chip.relic.id, embX, cy + chip.h * 0.5 + 2, this.time, embScale);
 
       ctx.textAlign = 'left';
       ctx.fillStyle = selected ? '#ffffff' : '#f4e8d1';
-      ctx.font = 'bold 14px Courier New';
-      ctx.fillText(chip.relic.name, cx + 74, cy + 44);
+      ctx.font = compact ? 'bold 12px Courier New' : 'bold 14px Courier New';
+      ctx.fillText(chip.relic.name, textX, cy + 44);
 
       ctx.fillStyle = '#d6cbb8';
-      ctx.font = '11px Courier New';
-      ctx.fillText(chip.relic.summary, cx + 74, cy + 65);
+      ctx.font = compact ? '10px Courier New' : '11px Courier New';
+      const maxSummaryChars = compact ? 20 : 28;
+      const sumText = chip.relic.summary.length > maxSummaryChars
+        ? chip.relic.summary.slice(0, maxSummaryChars - 1) + '…'
+        : chip.relic.summary;
+      ctx.fillText(sumText, textX, cy + 65);
 
       ctx.fillStyle = selected ? chip.relic.accent : '#9e927d';
-      ctx.font = 'bold 11px Courier New';
-      ctx.fillText(selected ? '✓ CLICK TO UNEQUIP' : '+ CLICK TO EQUIP', cx + 74, cy + chip.h - 14);
+      ctx.font = compact ? 'bold 10px Courier New' : 'bold 11px Courier New';
+      ctx.fillText(selected ? '✓ CLICK TO UNEQUIP' : '+ CLICK TO EQUIP', textX, cy + chip.h - 14);
     }
 
     drawStartingRelicPickerOverlay(ctx) {
@@ -5034,7 +5283,7 @@
 
       ctx.fillStyle = '#9effd2';
       ctx.font = 'bold 13px Courier New';
-      ctx.fillText('— RUINS • FACTORY • CAVES LEDGER —', LOGICAL_W * 0.5, by + 76);
+      ctx.fillText('— RUINS • FACTORY • CAVES • FOREST LEDGER —', LOGICAL_W * 0.5, by + 76);
       ctx.textAlign = 'left';
 
       const sum = this.finalSummary || {
@@ -5122,7 +5371,7 @@
 
       ctx.fillStyle = '#bfb299';
       ctx.font = '12px Courier New';
-      ctx.fillText(`STAGE ${this.stageNum}/3  •  EARNED POOL: ${this.earnedRelicIds.length}/${RELIC_CATALOG.length}`, LOGICAL_W * 0.5, by + 76);
+      ctx.fillText(`STAGE ${this.stageNum}/5  •  EARNED POOL: ${this.earnedRelicIds.length}/${RELIC_CATALOG.length}`, LOGICAL_W * 0.5, by + 76);
 
       const kb = this.gameOverKeepBtn;
       ctx.fillStyle = this.hoverGameOverKeep ? '#332822' : '#221c29';
@@ -5253,24 +5502,29 @@
         );
       }
 
-      this.level.drawBackground(ctx, this.cameraX);
-      this.level.drawWorld(ctx, this.cameraX, this.time);
+      this.level.drawBackground(ctx, this.cameraX, this.cameraY);
+      this.level.drawWorld(ctx, this.cameraX, this.time, this.cameraY);
 
       if (this.mode !== 'TITLE') {
         for (const c of this.level.crawlers) {
-          c.draw(ctx, this.cameraX, this.time);
+          c.draw(ctx, this.cameraX, this.cameraY, this.time);
         }
         for (const w of this.level.wisps) {
-          w.draw(ctx, this.cameraX, this.time);
+          w.draw(ctx, this.cameraX, this.cameraY, this.time);
         }
-        this.boss.draw(ctx, this.cameraX, this.time);
+        this.boss.draw(ctx, this.cameraX, this.time, this.cameraY);
       }
 
-      this.player.draw(ctx, this.cameraX, this.time);
+      this.player.draw(ctx, this.cameraX, this.time, this.cameraY);
 
+      if (typeof this.level.drawForeground === 'function') {
+        this.level.drawForeground(ctx, this.cameraX, this.cameraY);
+      }
+
+      const camY = Math.round(this.cameraY || 0);
       for (const sw of this.slashWaves) {
         const sx = Math.round(sw.x - this.cameraX);
-        const sy = Math.round(sw.y + sw.h * 0.5);
+        const sy = Math.round(sw.y + sw.h * 0.5 - camY);
         ctx.save();
         ctx.translate(sx + 11, sy);
         if (sw.dir === -1) ctx.scale(-1, 1);
@@ -5297,7 +5551,7 @@
 
       for (const orb of this.wispOrbs) {
         const ox = Math.round(orb.x - this.cameraX);
-        const oy = Math.round(orb.y);
+        const oy = Math.round(orb.y - camY);
         if (orb.reflected) {
           ctx.fillStyle = 'rgba(255, 209, 102, 0.42)';
           ctx.fillRect(ox - 4, oy - 4, orb.w + 8, orb.h + 8);
@@ -5321,13 +5575,13 @@
 
       for (const pt of this.particles) {
         ctx.fillStyle = pt.color;
-        ctx.fillRect(Math.round(pt.x - this.cameraX), Math.round(pt.y), pt.size, pt.size);
+        ctx.fillRect(Math.round(pt.x - this.cameraX), Math.round(pt.y - camY), pt.size, pt.size);
       }
 
       for (const ft of this.floatingTexts) {
         const alpha = Math.min(1, ft.life / (ft.maxLife * 0.45));
         const fx = Math.round(ft.x - this.cameraX);
-        const fy = Math.round(ft.y);
+        const fy = Math.round(ft.y - camY);
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.font = 'bold 13px Courier New';
@@ -5380,13 +5634,14 @@
       const hasSurge = this.player.bladeSurgeTimer > 0;
       const activeRelicList = this.player.getActiveRelicList();
       const px = 20, py = 18, pw = 342;
-      const ph = 112 + (hasSurge ? 26 : 0) + (activeRelicList.length > 0 ? 24 : 0);
+      const hasO2 = (this.stageNum === 5 && typeof this.player.oxygen === 'number');
+      const ph = 112 + (hasO2 ? 24 : 0) + (hasSurge ? 26 : 0) + (activeRelicList.length > 0 ? 24 : 0);
 
       ctx.fillStyle = 'rgba(20, 15, 22, 0.84)';
       ctx.fillRect(px, py, pw, ph);
       ctx.strokeStyle = hasSurge
         ? '#ffd166'
-        : (this.stageNum === 3 ? '#c77dff' : (this.stageNum === 2 ? '#7b8799' : '#8c7256'));
+        : (this.stageNum === 4 ? '#ffb703' : (this.stageNum === 3 ? '#c77dff' : (this.stageNum === 2 ? '#7b8799' : '#8c7256')));
       ctx.lineWidth = 2;
       ctx.strokeRect(px, py, pw, ph);
       ctx.strokeStyle = '#2d221c';
@@ -5394,7 +5649,7 @@
 
       ctx.fillStyle = '#f4e8d1';
       ctx.font = 'bold 14px Courier New';
-      ctx.fillText(`STAGE ${this.stageNum}/3`, px + 14, py + 22);
+      ctx.fillText(`STAGE ${this.stageNum}/5`, px + 14, py + 22);
 
       ctx.fillStyle = '#9effd2';
       ctx.font = 'bold 12px Courier New';
@@ -5458,6 +5713,24 @@
 
       let nextY = py + 114;
 
+      if (this.stageNum === 5 && typeof this.player.oxygen === 'number') {
+        const o2Ratio = Math.max(0, Math.min(1, this.player.oxygen / (this.player.maxOxygen || 100)));
+        ctx.fillStyle = o2Ratio < 0.25 ? '#ff595e' : '#90e0ef';
+        ctx.font = 'bold 11px Courier New';
+        ctx.fillText('OXYGEN', px + 14, nextY);
+        ctx.textAlign = 'right';
+        ctx.fillText(`${Math.ceil(this.player.oxygen)}%`, px + pw - 14, nextY);
+        ctx.textAlign = 'left';
+        this.drawContinuousBar(
+          ctx, px + 14, nextY + 5, pw - 28, 10,
+          o2Ratio, o2Ratio,
+          o2Ratio < 0.25 ? '#ff595e' : '#90e0ef',
+          o2Ratio < 0.25 ? '#9e1b2d' : '#0077b6',
+          '#48cae4'
+        );
+        nextY += 24;
+      }
+
       if (hasSurge) {
         const surgeRatio = this.player.bladeSurgeTimer / this.player.bladeSurgeMax;
         ctx.fillStyle = '#ffd166';
@@ -5501,12 +5774,12 @@
         ctx.globalAlpha = alpha;
         ctx.fillStyle = 'rgba(18, 14, 22, 0.85)';
         ctx.fillRect(LOGICAL_W * 0.5 - 230, 88, 460, 56);
-        ctx.strokeStyle = this.stageNum === 3 ? '#c77dff' : (this.stageNum === 2 ? '#ffba08' : '#b89668');
+        ctx.strokeStyle = this.stageNum === 4 ? '#ffb703' : (this.stageNum === 3 ? '#c77dff' : (this.stageNum === 2 ? '#ffba08' : '#b89668'));
         ctx.lineWidth = 2;
         ctx.strokeRect(LOGICAL_W * 0.5 - 230, 88, 460, 56);
 
         ctx.textAlign = 'center';
-        ctx.fillStyle = this.stageNum === 3 ? '#e0aaff' : (this.stageNum === 2 ? '#ffba08' : '#ffd166');
+        ctx.fillStyle = this.stageNum === 4 ? '#ffb703' : (this.stageNum === 3 ? '#e0aaff' : (this.stageNum === 2 ? '#ffba08' : '#ffd166'));
         ctx.font = 'bold 20px Courier New';
         ctx.fillText(`STAGE ${this.stageNum}: ${this.level.name}`, LOGICAL_W * 0.5, 122);
         ctx.restore();
@@ -5543,11 +5816,14 @@
         ctx.fillStyle = enraged ? '#ff758f' : (isStage3 ? '#e0aaff' : (isStage2 ? '#ffd166' : '#9effd2'));
         ctx.font = 'bold 15px Courier New';
         ctx.textAlign = 'center';
-        const bossTitle = isStage3
-          ? (enraged ? 'MYCONID STALKER — SPORE OVERDRIVE' : 'MYCONID STALKER — FUNGAL SOVEREIGN')
-          : (isStage2
-            ? (enraged ? 'BOILER BRUTE — OVERDRIVE' : 'BOILER BRUTE — STEAM JUGGERNAUT')
-            : (enraged ? 'STONE SENTINEL — ENRAGED GUARDIAN' : 'STONE SENTINEL — ANCIENT GUARDIAN'));
+        const isStage5 = this.stageNum === 5;
+        const bossTitle = isStage5
+          ? (enraged ? 'WRECK WARDEN — ABYSSAL SURGE' : 'WRECK WARDEN — TRENCH LEVIATHAN')
+          : (isStage3
+            ? (enraged ? 'MYCONID STALKER — SPORE OVERDRIVE' : 'MYCONID STALKER — FUNGAL SOVEREIGN')
+            : (isStage2
+              ? (enraged ? 'BOILER BRUTE — OVERDRIVE' : 'BOILER BRUTE — STEAM JUGGERNAUT')
+              : (enraged ? 'STONE SENTINEL — ENRAGED GUARDIAN' : 'STONE SENTINEL — ANCIENT GUARDIAN')));
         ctx.fillText(bossTitle, LOGICAL_W * 0.5, by - 10);
         ctx.textAlign = 'left';
 
